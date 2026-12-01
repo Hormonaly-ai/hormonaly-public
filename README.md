@@ -66,45 +66,28 @@ Hormonaly is built on a 42-agent orchestration architecture organized into six c
 
 ### Query Pipeline
 
-Every Helix API call flows through the same deterministic pipeline:
+Every Helix API call (`/helix/query` buffered and streaming, and query jobs) flows through the same steps:
 
 ```
-Client query
+Client question
 │
 ▼
-NeMo Guardrails (PII redaction · off-topic filter · nvidia/llama-3.1-nemotron-nano-8b-v1)
+Platform safety gate · organization policy · safety screen (PII redaction, off-topic and harm filter)
+│   (screen unavailable → the question is refused, not answered unscreened)
+▼
+Clarify-first (a question too vague to answer safely gets one clarifying question, not billed)
 │
 ▼
-Agent Router (intent classification → tier selection)
-│
-├── TIER_1_BEST: Claude Sonnet 4.6 → GPT-4o fallback (complex/clinical queries)
-├── TIER_2_BALANCED: Claude Sonnet 4.6 → GPT-4o → Claude Haiku 4.5 fallback (Scribe, CDS, Rx)
-└── TIER_3_FAST: Claude Haiku 4.5 → GPT-4o Mini → Gemini 2.5 Flash → Claude Sonnet 4.6 fallback (free tier, Three-Lens scoring)
+Helix agent engine: plans the evidence it needs, retrieves and reads it, writes a cited answer
+│   (answer that does not address the question from its sources → classic retrieval pipeline answers instead)
+▼
+Citation gating · claim-by-claim support check · clinical safety facts · answer integrity
 │
 ▼
-Multi-Database RAG Retrieval (6 databases · 80K token cap)
-│
-▼
-Cross-Encoder Reranker (threshold ≥ 0.35, fallback 0.15)
-│
-▼
-NeMo Parse — Full-text PMC enrichment (top 5 citations)
-│
-▼
-Supervisor/Worker agents (complex multi-compound queries)
-│
-▼
-Quality Gate (13 checks · 70% composite threshold · async)
-│
-▼
-Citation Grounding (PMID verification · 4s timeout per citation)
-│
-▼
-NeMo Output Guardrail (dosing safety scan · inline flags)
-│
-▼
-Streaming SSE response → client
+Streaming SSE or JSON response → client
 ```
+
+Helix runs on hosted foundation models selected per task; the response does not depend on which model wrote it, and the model identifier is reported in the `X-Model-Version` header.
 
 ### Agent Categories
 
@@ -117,22 +100,6 @@ Streaming SSE response → client
 | Clinical Decision Agent | Primary | Synthesizes structured clinical recommendation |
 | Quality Gate | Primary | 13 automated checks on every response |
 | Background Agents (×6) | Autonomous | Evidence refresh, safety monitoring, knowledge enrichment, protocol audit, stale-check, user-monitor notifications — run continuously |
-
-### Model Routing
-
-| Query Type | Model | Max Tokens | Output |
-|---|---|---|---|
-| Standard clinical | Claude Sonnet 4.6 | 4,000 | Streaming SSE + evidence grade + citations |
-| Complex (3+ compounds / 30+ words) | Claude Sonnet 4.6 | 6,000 | Streaming SSE + extended synthesis |
-| Evidence mode | Claude Sonnet 4.6 | 6,000 | Deeper literature synthesis |
-| Extended Thinking / Deep Analysis | Claude Sonnet 4.6 (extended) | 16,000 | SSE + collapsible reasoning panel |
-| Three-Lens Scoring | Claude Haiku 4.5 | 600 | JSON: Longevity / Health / Performance scores + verdict |
-| Multi-agent supervisor/worker | Claude Sonnet 4.6 | 4,000 | SSE + orchestration_steps[] |
-| Scribe / Rx / Pamphlet | Claude Sonnet 4.6 | 400–4,096 | Structured template (SOAP / DAP / Narrative / Rx) |
-| Free-tier (all types) | Claude Haiku 4.5 | Same | Same format; shorter context, reduced RAG chunks |
-| **Hormonaly-1 (self-hosted)** | **Hormonaly-1 on NVIDIA NIM** | **131k ctx** | **Same SSE format; zero third-party dependency at inference** |
-
-> **Model routing note:** All tiers use a primary + fallback chain. TIER_1: Claude Sonnet 4.6 → GPT-4o. TIER_2: Claude Sonnet 4.6 → GPT-4o → Claude Haiku 4.5. TIER_3: Claude Haiku 4.5 → GPT-4o Mini → Gemini 2.5 Flash → Claude Sonnet 4.6. NVIDIA NIM (nvidia/llama-3.3-nemotron-super-49b-v1, self-hosted on 8×H100 SXM) is used for citation grounding and the Ask Hormonaly copilot agent. **Hormonaly-1** is Hormonaly's proprietary fine-tuned model — deployed on the same H100 infrastructure and progressively integrated to reduce third-party API dependence. See [Hormonaly-1 LLM](#hormonaly-1-llm).
 
 ### Evidence Quality Pipeline
 
@@ -208,7 +175,17 @@ data: {"grade":"C","confidence":{"score":62,"level":"medium"},"citations":[...],
 
 Other events include `agent`, `sources`, `heartbeat` and `content_replace` (the final text replacing the streamed draft). See the API docs for the full event list.
 
-Typical latency: a buffered clinical answer takes about 20–35 seconds; streaming shows the first text within a few seconds. Set your client timeout to at least 100 seconds for buffered calls, or use streaming or async jobs (`POST /helix/jobs`).
+Set your client timeout to at least 100 seconds for buffered calls, or use streaming or async jobs (`POST /helix/jobs`).
+
+Answer engine: SSE, JSON and async query answers are written by Helix's agent engine, and every answer goes through the same checks (citation gating, a claim-by-claim support check, clinical safety facts, answer integrity). When the agent's answer does not answer the question from its sources, the classic retrieval pipeline answers the turn instead; on SSE the text already shown is replaced in one `content_replace`. The response shape is the same either way.
+
+Citations: every `[N]` marker names the citation whose `id` is N. A source is named once per run of markers (`[1], [1], [2]` becomes `[1], [2]`) and listed once in `citations`.
+
+Clarify-first: a question too vague to answer safely (for example a dose question that names no drug) returns HTTP 200 with `data.clarification_needed: true`, `data.clarify_reason` (`dose_no_drug`, `unresolved_referent`, `vague_levels` or `best_without_patient`), one clarifying question as `data.answer`, empty `citations` and `usage.tokens: 0` (not billed). It never applies to a follow-up turn or when `patient_context` is sent.
+
+Refusals: a refused question returns HTTP 200 with `blocked: true` and a `block_reason`, and is not billed. `guardrail_unavailable` means the safety screen could not give a verdict, so the question was refused rather than answered unscreened (`data.answer`: "Safety screening is temporarily unavailable; please retry shortly."); retry the same request after a short delay.
+
+Follow-ups: send `conversation_id` (your own thread id, 1–128 characters) on `/helix/query` or in the `/helix/jobs` payload, and Helix keeps the thread: each answered turn is stored encrypted, scoped to your organization and API key (no other key or organization can read it), for 24 hours after the last turn, at most 20 turns. A follow-up such as "What would you use instead?" is then answered, and safety-screened, in that context. Or send the earlier turns yourself in `history`, which takes precedence. The id is echoed in `data.conversation_id`, the SSE `done` event and `X-Helix-Conversation-Id`; `X-Helix-Conversation-Stored: false` means the turn was not kept.
 
 #### GET /helix/protocols/:compound
 
