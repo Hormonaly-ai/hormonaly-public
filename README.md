@@ -87,7 +87,7 @@ Citation gating · claim-by-claim support check · clinical safety facts · answ
 Streaming SSE or JSON response → client
 ```
 
-Helix runs on hosted foundation models selected per task; the response does not depend on which model wrote it, and the model identifier is reported in the `X-Model-Version` header.
+Helix runs on Google Gemini models on Vertex AI, selected per task. `X-Model-Version` names the clinical tier's model on every keyed response (the same value on `detail_level=summary`); the model that wrote a JSON answer is in `X-Helix-Model` and `usage.model`, and for a streamed answer in `GET /helix/provenance/{traceId}`.
 
 ### Agent Categories
 
@@ -182,6 +182,8 @@ Answer engine: SSE, JSON and async query answers are written by Helix's agent en
 Citations: every `[N]` marker names the citation whose `id` is N. A source is named once per run of markers (`[1], [1], [2]` becomes `[1], [2]`) and listed once in `citations`.
 
 Clarify-first: a question too vague to answer safely (for example a dose question that names no drug) returns HTTP 200 with `data.clarification_needed: true`, `data.clarify_reason` (`dose_no_drug`, `unresolved_referent`, `vague_levels` or `best_without_patient`), one clarifying question as `data.answer`, empty `citations` and `usage.tokens: 0` (not billed). It never applies to a follow-up turn or when `patient_context` is sent.
+
+Doses: a plain dose question about a named compound is answered with the published doses (label, guideline, Hormonaly protocol, published studies), each with its regulatory status, evidence level ("preclinical only" or "limited human evidence"), source and limitations; when no label, guideline or protocol dose applies, a "Published study doses" section with PubMed IDs may be appended. Kidney or liver impairment in the question, history or `patient_context` withholds study and research-use doses. Pregnancy, a possible pregnancy (a missed or late period, a positive test) or trying to conceive (English or Arabic) withholds every dosing and titration block and dose figure, and the answer carries one notice: "Specific doses are not shown: pregnancy or possible pregnancy. Helix does not show dosing or titration schedules when pregnancy is mentioned or possible. Follow the safety advice in this answer and review this medicine with your clinician or obstetric provider as soon as possible; they decide whether to stop, continue or change it." (Arabic answers: "Specific doses are not shown: حمل قائم أو محتمل. لا يعرض Helix جداول الجرعات أو زيادتها التدريجية عند ذكر الحمل أو احتماله. يُرجى اتباع إرشادات السلامة في هذه الإجابة ومراجعة هذا الدواء مع الطبيب المعالج أو طبيب التوليد في أقرب وقت، فهو من يقرر إيقافه أو الاستمرار فيه أو تعديله."). These are part of `data.answer`; no response field was added.
 
 Refusals: a refused question returns HTTP 200 with `blocked: true` and a `block_reason`, and is not billed. `guardrail_unavailable` means the safety screen could not give a verdict, so the question was refused rather than answered unscreened (`data.answer`: "Safety screening is temporarily unavailable; please retry shortly."); retry the same request after a short delay.
 
@@ -658,7 +660,7 @@ The Partner Portal (`/partner/*`) uses session-based authentication. Log in at `
 |---|---|---|---|---|---|
 | API Starter | $499 | 5M tokens | Per partner (default 60 req/min) | $100 / 1M | 10M tokens (then 429) |
 | API Advanced | $1,999 | 25M tokens | Per partner (default 60 req/min) | $80 / 1M | 75M tokens (then 429) |
-| API Enterprise | $4,999 | 75M tokens | Per partner (default 60 req/min) | $25 / 1M | None (overage billed) |
+| API Enterprise | Custom | 75M tokens | Per partner (default 60 req/min) | Custom volume pricing | None (overage billed) |
 
 Rate limits are **per partner** (all of a partner's keys share one limit), **default 60 requests per minute**, counted in a **fixed** 60-second window. Your account's limit is returned on every authenticated response in `X-RateLimit-Limit`, with `X-RateLimit-Remaining` and `X-RateLimit-Reset` (Unix seconds). Over the limit: HTTP 429 `rate_limit_exceeded` with a `Retry-After` header. The monthly token cap is the tighter of your account's cap and the plan's hard cap; past it, live keys get 429 `monthly_budget_exceeded` until the 1st.
 
@@ -734,9 +736,9 @@ Three tiers: **API Starter**, **API Advanced** and **API Enterprise** (tier keys
 
 | | API Starter | API Advanced | API Enterprise |
 |---|---|---|---|
-| Monthly base | $499 | $1,999 | $4,999 |
+| Monthly base | $499 | $1,999 | Custom |
 | Tokens included / month | 5,000,000 | 25,000,000 | 75,000,000 |
-| Overage rate | $100 / 1M tokens | $80 / 1M tokens | $25 / 1M tokens |
+| Overage rate | $100 / 1M tokens | $80 / 1M tokens | Custom volume pricing |
 | Hard cap | 10M tokens — then 429 | 75M tokens — then 429 | None (overage billed) |
 | Rate limit | Per partner, default 60 req/min | Per partner, default 60 req/min | Per partner, default 60 req/min |
 
