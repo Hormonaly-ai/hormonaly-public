@@ -361,4 +361,4 @@ The current version is `/api/v1` (spec `info.version` in `X-API-Version`). `/api
 
 Hormonaly is an educational and clinical decision-support platform, not a medical device. All output is intended to augment — not replace — the judgment of a licensed healthcare professional.
 
-© Hormonaly. The MCP server in `mcp/` is MIT-licensed (see its `package.json`); everything else is all rights reserved.
+© Hormonaly. The MCP server in `mcp/` is MIT-licensed (see [`mcp/hormonaly-mcp-server/LICENSE`](mcp/hormonaly-mcp-server/LICENSE)); everything else is all rights reserved.
