@@ -67,7 +67,7 @@ export class HoromnalyClient {
 export function loadConfig(overrides: Partial<HoromnalyConfig> = {}): HoromnalyConfig {
   return {
     // api.hormonaly.ai is the partner API host; hormonaly.ai is the website,
-    // behind Cloudflare bot protection, and can answer server calls with 403.
+    // which can answer server-to-server calls with an HTML 403 page.
     apiUrl: overrides.apiUrl ?? process.env["HORMONALY_API_URL"] ?? "https://api.hormonaly.ai",
     helixApiKey: overrides.helixApiKey ?? process.env["HORMONALY_API_KEY"],
     ...overrides,

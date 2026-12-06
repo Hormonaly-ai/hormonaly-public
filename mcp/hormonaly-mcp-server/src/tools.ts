@@ -27,13 +27,13 @@ export const TOOL_DEFINITIONS = [
   {
     name: "helix_query",
     description:
-      "Query the Helix AI engine with a clinical question about peptides, hormones, longevity, or aesthetics. Returns an evidence-based answer with GRADE rating, confidence score, citations, and related protocols. Requires a Helix API key.",
+      "Ask Helix a clinical question in endocrine, hormone, metabolic, peptide or longevity medicine. Returns an evidence-based answer with GRADE rating, confidence score, citations, and related protocols. Requires a Helix API key.",
     inputSchema: {
       type: "object" as const,
       properties: {
         question: {
           type: "string",
-          description: "The clinical question to answer (e.g. 'What is the optimal BPC-157 dose for gut repair?')",
+          description: "The clinical question to answer (e.g. 'What monitoring is recommended for men starting testosterone therapy?')",
           maxLength: 10000,
         },
         language: {
@@ -94,7 +94,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: "helix_protocol",
     description:
-      "Retrieve all protocols for a specific compound from the Helix API. Returns titles, evidence grades, FDA status, and summaries. Requires a Helix API key.",
+      "Retrieve all protocols for a specific compound from the Helix API. Returns titles, evidence grades, regulatory status, and summaries. Requires a Helix API key.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -203,7 +203,7 @@ export const TOOL_DEFINITIONS = [
   // ── Evidence Tools ────────────────────────────────────────────────────────────────────────────────────
   {
     name: "evidence_search",
-    description: "Search PubMed for research on a compound or condition. No authentication required.",
+    description: "Search PubMed for research on a compound. No authentication required.",
     inputSchema: {
       type: "object" as const,
       properties: {
