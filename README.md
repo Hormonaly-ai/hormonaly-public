@@ -1,143 +1,141 @@
-# Hormonaly — Public API & Integration Reference
+# Hormonaly — Helix API & Integration Reference
 
-> **The AI-native infrastructure for peptide, hormone, and longevity medicine.**
+> Helix is Hormonaly's evidence layer: graded, cited clinical answers, protocols and safety checks over one REST API.
 
-[![OpenAPI](https://img.shields.io/badge/OpenAPI-spec-blue)](https://api.hormonaly.ai/openapi.json)
-[![MCP Server](https://img.shields.io/badge/MCP-17%20tools-purple)](#mcp-server--tool-schema)
-[![Hormonaly-1](https://img.shields.io/badge/Hormonaly--1-Live%20Jun%202026-orange)](#hormonaly-1-llm)
+[![OpenAPI 3.1](https://img.shields.io/badge/OpenAPI-3.1-blue)](https://api.hormonaly.ai/openapi.json)
+[![API docs](https://img.shields.io/badge/docs-hormonaly.ai%2Fapi--docs-informational)](https://hormonaly.ai/api-docs)
+[![MCP server](https://img.shields.io/badge/MCP-17%20tools-purple)](mcp/README.md)
 
-This repository is the public-facing integration reference for enterprise partners and API integrators. The MCP server source is published in this repository at [Hormonaly-ai/hormonaly-public](https://github.com/Hormonaly-ai/hormonaly-public). For clinical access, visit [hormonaly.ai](https://hormonaly.ai).
+This repository is the public integration reference for partners building on the **Helix API**, plus the source of the **Hormonaly MCP server** (`mcp/`). It contains no proprietary platform code.
+
+The machine-readable [OpenAPI 3.1 spec](https://api.hormonaly.ai/openapi.json) and the [API docs](https://hormonaly.ai/api-docs) are the source of truth. This README summarises them; where they differ, the spec wins.
 
 ---
 
-## Table of Contents
+## Table of contents
 
-1. [Platform Overview](#platform-overview)
-2. [Architecture Overview](#architecture-overview)
-3. [Partner API Reference](#partner-api-reference)
-4. [MCP Server — Tool Schema](#mcp-server--tool-schema)
-5. [Authentication](#authentication)
-6. [Rate Limits & Quotas](#rate-limits--quotas)
-7. [Errors & Status Codes](#errors--status-codes)
-8. [Subscription Tiers](#subscription-tiers)
-9. [Scribe API](#scribe-api)
-10. [Security & Compliance](#security--compliance)
-11. [Getting Access](#getting-access)
-12. [Three-Lens Scoring](#three-lens-scoring)
-13. [Webhook Events](#webhook-events)
-14. [API Versioning & Stability](#api-versioning--stability)
-15. [Hormonaly-1 LLM](#hormonaly-1-llm)
-16. [About Hormonaly](#about-hormonaly)
+1. [Quickstart](#quickstart)
+2. [Base URLs & authentication](#base-urls--authentication)
+3. [Endpoints](#endpoints)
+4. [Clinical questions: `POST /helix/query`](#clinical-questions-post-helixquery)
+5. [Languages](#languages)
+6. [Long-form answers and protocol mode](#long-form-answers-and-protocol-mode)
+7. [Streaming (SSE)](#streaming-sse)
+8. [Refusals, clarifying questions and notices](#refusals-clarifying-questions-and-notices)
+9. [Doses and dose holds](#doses-and-dose-holds)
+10. [Follow-ups and conversation threads](#follow-ups-and-conversation-threads)
+11. [Async jobs](#async-jobs)
+12. [Dossiers, comparisons and protocols](#dossiers-comparisons-and-protocols)
+13. [Scribe: clinical notes](#scribe-clinical-notes)
+14. [Organization policy, provenance and protocol versions](#organization-policy-provenance-and-protocol-versions)
+15. [Rate limits, token budgets & headers](#rate-limits-token-budgets--headers)
+16. [Errors](#errors)
+17. [Webhooks](#webhooks)
+18. [Plans](#plans)
+19. [MCP server](#mcp-server)
+20. [Data handling](#data-handling)
+21. [Versioning](#versioning)
+22. [Getting access & support](#getting-access--support)
 
-## Platform Overview
+---
 
-Hormonaly combines three pillars into one platform:
+## Quickstart
 
-- **Evidence Synthesis** — Multi-agent RAG over PubMed + 594 curated protocols with GRADE-style grading (A–D). 6 biomedical databases queried per response: PubMed, ClinicalTrials.gov, Cochrane, Europe PMC, OpenAlex, Semantic Scholar.
-- **Clinical Decision Support** — Real-time answers, SOAP/DAP/Narrative notes, interaction checks, dosing, and monitoring plans grounded in verified citations.
-- **Workflow Tools** — The operating layer for clinics, compounding pharmacies, and research teams in the peptide/hormone/longevity space.
-
-By the numbers:
-
-| Metric | Value |
-|---|---|
-| Protocols | 594+ across 31 clinical categories |
-| Studies indexed | 10,000+ |
-| AI agents | 42 specialist + background agents |
-| Design partner clinics | 21 |
-| Clinicians trained | 1,000+ |
-| Countries | 5 |
-| Quality pipeline checks | 13 per response |
-| Citation verification | PubMed PMID-validated, 4s timeout |
-
-Core products available via API:
-
-| Product | Description |
-|---|---|
-| Helix | Clinical intelligence engine — multi-agent RAG, GRADE-scored answers, streaming SSE |
-| Scribe | SOAP/DAP/Narrative clinical note generator with citation grounding |
-| PharmacyOS | Compounding-pharmacy intelligence — protocols, interactions, Rx generation |
-| Workspace | Full multi-panel clinical suite — enterprise/partner access |
-| MCP Server | @hormonaly/mcp-server — 17 tools for Claude Desktop and agent frameworks |
-
-## Architecture Overview
-
-Hormonaly is built on a 42-agent orchestration architecture organized into six categories: Evidence, Research, Clinical, Content, Copilot, and Extraction — plus six continuously-running background agents.
-
-### Query Pipeline
-
-Every Helix API call (`/helix/query` buffered and streaming, and query jobs) flows through the same steps:
-
-```
-Client question
-│
-▼
-Platform safety gate · organization policy · safety screen (PII redaction, off-topic and harm filter)
-│   (screen unavailable → the question is refused, not answered unscreened)
-▼
-Clarify-first (a question too vague to answer safely gets one clarifying question, not billed)
-│
-▼
-Helix agent engine: plans the evidence it needs, retrieves and reads it, writes a cited answer
-│   (answer that does not address the question from its sources → classic retrieval pipeline answers instead)
-▼
-Citation gating · claim-by-claim support check · clinical safety facts · answer integrity
-│
-▼
-Streaming SSE or JSON response → client
+```bash
+curl -X POST https://api.hormonaly.ai/api/v1/helix/query \
+  -H "Authorization: Bearer hk_live_..." \
+  -H "Content-Type: application/json" \
+  -d '{"question": "What monitoring is recommended for men starting testosterone therapy?"}'
 ```
 
-Helix runs on hosted foundation models selected per task; the response does not depend on which model wrote it, and the model identifier is reported in the `X-Model-Version` header.
+Set a client timeout of at least **100 s** for buffered calls. For longer answers, stream (`-H "Accept: text/event-stream"`, allow **155 s**) or submit an [async job](#async-jobs). `GET /helix/health` returns the current `recommended_timeout_ms` and `recommended_stream_timeout_ms`.
 
-### Agent Categories
+Fetch the spec:
 
-| Category | Agents | Role |
+```bash
+curl https://api.hormonaly.ai/openapi.json
+```
+
+## Base URLs & authentication
+
+| | URL |
+|---|---|
+| v1 (Helix, Scribe, Evidence) | `https://api.hormonaly.ai/api/v1` |
+| v2 (envelope-normalised catalog & tools) | `https://api.hormonaly.ai/api/v2` |
+| OpenAPI 3.1 | `https://api.hormonaly.ai/openapi.json` (also `/api/openapi.json` and `/api/v1/openapi.json`) |
+| Machine-readable summary | `https://api.hormonaly.ai/api/v1/docs` |
+
+Call `api.hormonaly.ai` from your servers. `hormonaly.ai` is the website and may answer server-to-server requests with an HTML 403 page.
+
+Every authenticated request carries:
+
+```
+Authorization: Bearer hk_live_...
+```
+
+- Keys are issued in the Partner Portal (API & Usage → API Keys). `hk_live_` keys are production; `hk_test_` keys are sandbox: they return `X-Helix-Key-Mode: test` and `X-Helix-Sandbox: true`, draw on a separate monthly allowance and are not billed.
+- The full key is shown **once**, when it is generated. Store it in your secrets manager; a lost key cannot be recovered — revoke it and generate a new one. Creating a key does not revoke existing keys; a revoked key gets `401 invalid_api_key` on its next request.
+- The Partner Portal itself uses a separate email + password session; that session does not authenticate API calls.
+- Request bodies are JSON (`Content-Type: application/json`, otherwise `415`), up to 5 MB (otherwise `413`).
+
+## Endpoints
+
+Paths are relative to the base URL in the first column of the table above. “Public” means no key is required.
+
+| Method & path | What it does | Notes |
 |---|---|---|
-| Evidence Agent | Primary | Searches 6 biomedical databases, grades findings |
-| Safety Agent | Primary | Screens interactions, contraindications, risk factors |
-| Protocol Agent | Primary | Retrieves compound protocols and monitoring requirements |
-| Contradiction Agent | Primary | Surfaces disagreeing studies, reconciles evidence position |
-| Clinical Decision Agent | Primary | Synthesizes structured clinical recommendation |
-| Quality Gate | Primary | 13 automated checks on every response |
-| Background Agents (×6) | Autonomous | Evidence refresh, safety monitoring, knowledge enrichment, protocol audit, stale-check, user-monitor notifications — run continuously |
+| `GET /helix/health`, `GET /helix/ping` | Liveness; health also returns the recommended client timeouts | Public |
+| `GET /helix/status` | Aggregated `operational` / `degraded` status | |
+| `POST /helix/query` | Clinical question → graded, cited answer (JSON or SSE) | [Details](#clinical-questions-post-helixquery) |
+| `POST /helix/jobs` | Submit an async `query` or `scribe` job (202) | [Details](#async-jobs) |
+| `GET /helix/jobs/{jobId}` | Poll a job | |
+| `DELETE /helix/jobs/{jobId}`, `POST /helix/jobs/{jobId}/cancel` | Cancel a pending or running job | |
+| `POST /helix/dossier`, `GET /helix/dossier/{jobId}`, `GET /helix/dossier/{dossierId}/pdf` | Compound evidence dossier (async) and its PDF | Submit: Advanced / Enterprise |
+| `POST /helix/compare` | Head-to-head comparison of 2–3 compounds | Advanced / Enterprise |
+| `GET /helix/protocols/{compound}` | Protocols for a compound | |
+| `GET /helix/protocols/resolve?name=` | Compound name → canonical protocol id | |
+| `POST /helix/protocols/batch` | Resolve up to 100 protocols by `slugs` / `ids` / `names` | Unmatched terms in `not_found` |
+| `GET /helix/protocols/{id}/versions`, `GET /helix/protocols/{id}/as-of?date=` | Reviewed version history of a protocol | |
+| `GET /helix/provenance/{traceId}` | Provenance record of one of your answers | |
+| `GET /helix/policy`, `PUT`/`DELETE /helix/policy/draft`, `POST /helix/policy/publish`, `POST /helix/policy/evaluate` | Your organization's answer policy | [Details](#organization-policy-provenance-and-protocol-versions) |
+| `GET`/`PUT /helix/webhooks/events` | Opt-in webhook events | |
+| `GET /helix/usage` | Usage analytics (requests, tokens, latency, status codes) | `from`/`to` (ISO-8601, default last 30 days, max 90), `mode=live\|test\|all` |
+| `GET /helix/openapi.json` | The spec (keyed copy) | |
+| `POST /scribe/generate`, `GET /scribe/health` | Clinical note generation | [Details](#scribe-clinical-notes); health is public |
+| `GET /evidence`, `GET /evidence/{id}`, `GET /evidence/health` | Curated evidence library (paged with `limit` 1–500 / `offset`) | Must be on your endpoint allowlist; health is public |
+| `GET /api/v2/protocols`, `GET /api/v2/categories` | Protocol catalog and categories in the standard envelope | Public |
+| `POST /api/v2/tools/interaction-checker` | Medication ↔ protocol interaction check | |
 
-### Evidence Quality Pipeline
+Responses use the envelope `{ "success": true, "data": …, "meta": … }` and, on error, `{ "success": false, "error": "<code>", "message": "…" }`. Authentication, budget and rate-limit rejections carry `error` and `message` without `success`. `GET /evidence` and `GET /evidence/{id}` return a bare array / object unless paged.
 
-- **Reranker** — Cross-encoder scores every RAG chunk ≥ 0.35 (fallback 0.15 for niche compounds)
-- **Token cap** — 80,000 tokens max RAG context passed to LLM
-- **Quality gate** — 13 checks across citation validity, answer completeness, clinical coherence, safety flags — composite score ≥ 70% threshold (async, post-hoc)
-- **Citation grounding** — Every PMID verified against PubMed with 4s timeout; unverified citations are dropped
-- **NeMo Parse** — Full PMC article text fetched for top 5 citations, structured into intro/methods/results, passed as enriched context
-
-## Partner API Reference
-
-Base URL: `https://api.hormonaly.ai/api/v1`
-
-Call `api.hormonaly.ai` from your servers. `hormonaly.ai` is the website: it sits behind Cloudflare bot protection, which can answer a server-to-server request with a 403 HTML page before it reaches the API.
-
-Auth: `Authorization: Bearer hk_live_...` on every authenticated request.
-
-Machine-readable OpenAPI 3.1 spec: `GET https://api.hormonaly.ai/openapi.json`. The spec and the [API docs](https://hormonaly.ai/api-docs) are the source of truth; this README is a summary.
-
-All endpoint paths below are relative to the base URL. Request bodies are JSON (`Content-Type: application/json`); anything else gets 415.
-
-### Helix Endpoints
-
-#### POST /helix/query
-
-Submit a clinical question and receive an evidence-graded answer with citations.
-
-Request:
+## Clinical questions: `POST /helix/query`
 
 ```json
 {
-  "question": "What is the evidence for BPC-157 in tendon repair?",
-  "include_citations": true,
-  "detail_level": "clinical"
+  "question": "What is the evidence for metformin in polycystic ovary syndrome?",
+  "detail_level": "clinical",
+  "include_citations": true
 }
 ```
 
-Main fields: `question` (required, up to 10,000 characters), `language` (`en` or `ar`; when omitted, a question written mostly in Arabic is answered in Arabic), `detail_level` (`clinical` or `summary`), `include_citations`, `include_three_lens`, `verbosity` (`concise` default, or `standard`), `patient_context`, `history`, `partner_formulary` (up to 500 entries) and `on_formulary_only`. See the OpenAPI spec for every field.
+Request fields (see the spec for every limit):
+
+| Field | |
+|---|---|
+| `question` | Required, up to 10,000 characters. A question with no readable words returns `400 low_information_query` (not billed) |
+| `language` | See [Languages](#languages) |
+| `detail_level` | `clinical` (default) or `summary` (shorter, faster) |
+| `verbosity` | `concise` (default, about 200–350 words), `standard` (long-form analysis) or `long` (long-form budget for multi-section answers). Other values: `400 invalid_verbosity` |
+| `outputMode` (alias `output_mode`) | `default` or `protocol`. See [Protocol mode](#long-form-answers-and-protocol-mode). Other values: `400 invalid_output_mode` |
+| `pipeline` | `auto` (default) or `classic`. Other values: `400 invalid_pipeline` |
+| `include_citations`, `enrich_citations` | Citation list (default `true`); optional PubMed metadata enrichment (adds latency) |
+| `include_three_lens` | Adds per-lens scoring (see below) |
+| `protocol_dosing` | Default `true`. See [Doses](#doses-and-dose-holds) |
+| `patient_context` | Object: `age`, `sex` (`male`/`female`), `weight_kg`, `conditions`, `medications` (`name`, `dose`), `labs` (`name`, `value`, `unit`, `ref_range`), `allergies`, `goals`. A non-object is a 400 |
+| `history`, `conversation_id` | Follow-up turns ([details](#follow-ups-and-conversation-threads)) |
+| `partner_formulary` (≤ 500 entries, each ≤ 200 characters), `on_formulary_only` | Prefer, or restrict to, your formulary |
+| `stream` | `true` for SSE (same as `Accept: text/event-stream`) |
+| `bypass_cache` | Force a fresh generation and a fresh evidence search |
 
 Buffered response (abridged):
 
@@ -145,997 +143,287 @@ Buffered response (abridged):
 {
   "success": true,
   "data": {
-    "answer": "...",
-    "grade": "C",
-    "confidence": { "score": 62, "level": "medium", "factors": ["..."] },
-    "citations": [ { "id": 1, "pmid": "...", "title": "...", "year": 2021, "evidence_level": "..." } ],
-    "related_protocols": [ { "id": "bpc-157-recovery", "title": "...", "grade": "C" } ]
+    "answer": "## Bottom line\n...",
+    "bottom_line": "...",
+    "grade": "B",
+    "confidence": { "score": 72, "level": "medium-high", "factors": ["..."] },
+    "citations": [
+      { "id": 1, "pmid": "...", "title": "...", "year": 2021, "journal": "...", "citation_type": "pmid", "evidence_level": "rct", "verification": "verified" }
+    ],
+    "claims": [ { "text": "...", "citation_numbers": [1], "pmids": ["..."] } ],
+    "related_protocols": [ { "id": "...", "title": "...", "grade": "B" } ],
+    "withheld_sections": [],
+    "generation": { "pipeline": "agent", "requested": "auto", "output_mode": "default", "retrieval_cache_hit": false, "agent_fallback": false }
   },
-  "usage": { "tokens": 14746, "latency_ms": 25000, "cache": "MISS" }
+  "usage": { "tokens": 6100, "latency_ms": 7400, "cache": "MISS" }
 }
 ```
 
-- `grade` is the A–D evidence grade (null when the evidence is insufficient).
-- `confidence.score` is an integer 0–100; `level` is one of `high`, `medium-high`, `medium`, `low-medium`, `low`.
-- A repeated question can be served from cache: `usage.cache` is `"HIT"`, `usage.tokens` is 0 (not billed) and `usage.original_tokens` is the original generation's count.
-- `Idempotency-Key` (1–255 characters of letters, digits, `_ - . :`; a UUID works) makes a retry return the original response without re-billing. Reusing a key with a different body returns 422.
+- **Grade and confidence.** `grade` is the A–D evidence grade (GRADE framework; evidence limited to animal or laboratory studies is graded D), or `null` when no retrieved source could be confirmed as addressing the question. `grade_context.note` appears when the grade and the answer's own evidence differ in strength — show it next to the grade. `confidence.score` is an integer 0–100; `level` is `high`, `medium-high`, `medium`, `low-medium` or `low`.
+- **Citations.** Every `[N]` marker names the citation whose `id` is N; a source is listed once and named once per run of markers (`[1], [1], [2]` becomes `[1], [2]`). Each citation carries `citation_type` (`pmid`, `book` or `narrative`), `evidence_level` and a final `verification`: `verified`, `mismatched`, `unverified`, `invalid` or `retracted`. `claims` maps each cited sentence to its marker numbers and PMIDs; `evidence` gives the answer's evidence strength and `citation_check` reports how many cited sentences were checked against their source.
+- **Sections.** `bottom_line` is the opening paragraph as plain text. `withheld_sections` lists any heading shown with the “Not shown in this answer” note, in order — read it instead of parsing the text.
+- **Generation.** `generation.pipeline` is `agent`, `classic` or `orchestrated`; the response shape is the same whichever pipeline answered. Send `pipeline: "classic"` to force the classic pipeline.
+- **Three-lens scoring** (`include_three_lens: true`): `data.three_lens` has `longevity`, `health_and_disease` and `performance`, each `{ "efficacy": number|null, "safety": number|null }`, plus `overall_recommendation`. Dossier and compare verdicts use `ADOPT`, `CONSIDER`, `WATCH_AND_WAIT`, `AVOID` or `INSUFFICIENT_DATA`.
+- **Caching.** A repeated question may be served from cache (`X-Helix-Cache: HIT`, `usage.cache: "HIT"`, `data.generation.cache_replay: true`): `usage.tokens` is 0 (not billed) and `usage.original_tokens` is the original count.
+- **Idempotency.** `Idempotency-Key` (1–255 characters of letters, digits, `_ - . :`; a UUID works) makes a retry of a buffered request return the original response without re-billing; replays carry `Idempotency-Replayed: true`. Reusing a key with a different body returns `422 idempotency_key_reuse_mismatch`. Keys are kept for 24 hours. On Helix endpoints the guarantee covers sequential retries; two truly simultaneous requests with the same key can both run, so wait for a response (or a timeout) before retrying. Streams are not replayed.
 
-Streaming: send `Accept: text/event-stream` (or `"stream": true`). The response uses named SSE events, for example:
+## Languages
 
-```
-event: stage
-data: {"stage":"classifying"}
+| `language` | Answer |
+|---|---|
+| omitted, `null` or `""` | A question written in Arabic is answered in Arabic; a question clearly written in Spanish, French, German, Italian or Portuguese is answered in that language; anything else in English |
+| `en`, `ar` | English or Arabic |
+| `es`, `fr`, `de`, `it`, `pt` | That language, whatever the question's language |
 
-event: content
-data: {"content":"BPC-157 has demonstrated..."}
+Any other value returns 400. Spanish, French, German, Italian and Portuguese answers are produced in English and translated as the last step (references, numbers and PMIDs are kept); when the translation is unavailable, the English answer is served. Async query jobs accept the same values. `/helix/dossier`, `/helix/compare` and `/scribe/generate` accept `en` or `ar`.
 
-event: done
-data: {"grade":"C","confidence":{"score":62,"level":"medium"},"citations":[...],"usage":{"tokens":16569}}
-```
+## Long-form answers and protocol mode
 
-Other events include `agent`, `sources`, `heartbeat` and `content_replace` (the final text replacing the streamed draft). See the API docs for the full event list.
-
-Set your client timeout to at least 100 seconds for buffered calls, or use streaming or async jobs (`POST /helix/jobs`).
-
-Answer engine: SSE, JSON and async query answers are written by Helix's agent engine, and every answer goes through the same checks (citation gating, a claim-by-claim support check, clinical safety facts, answer integrity). When the agent's answer does not answer the question from its sources, the classic retrieval pipeline answers the turn instead; on SSE the text already shown is replaced in one `content_replace`. The response shape is the same either way.
-
-Citations: every `[N]` marker names the citation whose `id` is N. A source is named once per run of markers (`[1], [1], [2]` becomes `[1], [2]`) and listed once in `citations`.
-
-Clarify-first: a question too vague to answer safely (for example a dose question that names no drug) returns HTTP 200 with `data.clarification_needed: true`, `data.clarify_reason` (`dose_no_drug`, `unresolved_referent`, `vague_levels` or `best_without_patient`), one clarifying question as `data.answer`, empty `citations` and `usage.tokens: 0` (not billed). It never applies to a follow-up turn or when `patient_context` is sent.
-
-Refusals: a refused question returns HTTP 200 with `blocked: true` and a `block_reason`, and is not billed. `guardrail_unavailable` means the safety screen could not give a verdict, so the question was refused rather than answered unscreened (`data.answer`: "Safety screening is temporarily unavailable; please retry shortly."); retry the same request after a short delay.
-
-Follow-ups: send `conversation_id` (your own thread id, 1–128 characters) on `/helix/query` or in the `/helix/jobs` payload, and Helix keeps the thread: each answered turn is stored encrypted, scoped to your organization and API key (no other key or organization can read it), for 24 hours after the last turn, at most 20 turns. A follow-up such as "What would you use instead?" is then answered, and safety-screened, in that context. Or send the earlier turns yourself in `history`, which takes precedence. The id is echoed in `data.conversation_id`, the SSE `done` event and `X-Helix-Conversation-Id`; `X-Helix-Conversation-Stored: false` means the turn was not kept.
-
-#### GET /helix/protocols/:compound
-
-Look up the protocols for a compound.
-
-Example: `GET /helix/protocols/bpc-157`
-
-Returns the compound's protocols with titles, evidence grades, regulatory status and summaries, plus `protocol_count`. Unknown compounds return 404.
-
-#### POST /helix/dossier
-
-Generate an evidence dossier for a compound (async job). Advanced or Enterprise tier.
-
-Request:
+- **`verbosity: "long"`** gives the answer a long-form budget, room for a complete multi-section answer with tables.
+- **`outputMode: "protocol"`** answers a full clinical protocol in one call. Number the sections you want in the question, one per line (`1. Clinical impression: …`, `2. Recommended options: …`). The answer has a short `## Bottom line`, then one `## N. Title` heading per requested section in the order given, then `## References`. A section whose content cannot be shown keeps its heading with the “Not shown in this answer:” note and is listed in `withheld_sections`, so no requested section is missing. Protocol mode uses the long-form budget and the classic pipeline; every safety, dose and population rule applies unchanged.
+- **Buffered long-form requests are answered as jobs.** A non-streaming `/helix/query` request with `outputMode: "protocol"` or `verbosity: "long"` does not wait on the connection. It goes through the same checks as `POST /helix/jobs` (validation, safety screen, organization policy, `Idempotency-Key`) and returns **202**:
 
 ```json
-{ "compound": "semaglutide", "language": "en" }
+{
+  "success": true,
+  "data": {
+    "job_id": "job_1765458000000_a1b2c3d4e5f6",
+    "status": "pending",
+    "type": "query",
+    "estimated_ms": 20000,
+    "poll_url": "/api/v1/helix/jobs/job_1765458000000_a1b2c3d4e5f6",
+    "handoff": { "reason": "long_form_buffered", "message": "Buffered long-form requests (outputMode \"protocol\" or verbosity \"long\") run as an async job. ..." }
+  }
+}
 ```
 
-Response: `{ "success": true, "data": { "job_id": "dossier_...", "status": "processing", "poll_url": "..." } }`
+  The `Location` header carries the same `poll_url`. Poll it as described in [Async jobs](#async-jobs), or stream the request instead to receive the answer on the connection. A request refused by the safety screen or your policy is answered immediately with HTTP 200 and `blocked: true`, not 202.
 
-Poll `GET /helix/dossier/:job_id` until `status` is `completed` (or `failed`). The completed result carries `title`, `executive_summary`, `citations`, `grade` (A–D or null), `recommendation` (the verdict), `confidence` (0–100) and `pdf_url`.
+## Streaming (SSE)
 
-#### POST /helix/compare
+Send `Accept: text/event-stream` or `"stream": true`. Named events, in order:
 
-Compare 2–3 compounds head-to-head. Advanced or Enterprise tier.
-
-Request:
-
-```json
-{ "compounds": ["testosterone-cypionate", "testosterone-enanthate"], "indication": "Hypogonadism" }
+```
+event: stage            pipeline milestone (classifying, retrieving, composing, verifying; cache_hit on a cached answer)
+event: agent            routed intent
+event: sources          retrieval counts
+event: content          answer text deltas (repeated)
+event: content_replace  optional: the final, server-checked text replacing what was streamed
+event: done             grade, confidence, citations, evidence, citation_check, related_protocols, withheld_sections, generation, usage, …
 ```
 
-#### POST /helix/jobs
+- `heartbeat` events (about every 15 s) keep the connection open while the answer is written.
+- The `done` payload carries the same fields as the buffered `data` object. For `detail_level=clinical`, the first `content` deltas are the answer's `## Bottom line` paragraph. Always render the `content_replace` text (or `done.answer`) as the final answer.
+- A refused question streams `safety_refusal` (or `policy_refusal` for your organization's policy), one `content` event with the refusal text, then `done` with `blocked: true` and `block_reason`.
+- An `error` event ends a failed stream. Its `error` is `stream_timeout` (the stream passed its 150 s limit; `retry_with` suggests `detail_level: "summary"`), `stream_stalled`, `empty_response` (retryable) or `stream_failed`, with a `message` and, where known, the `phase`.
 
-Run a query (`"type": "query"`) or a scribe note (`"type": "scribe"`) asynchronously. Returns 202 with a `job_id`; poll `GET /helix/jobs/:job_id` until `status` is `done` or `failed`.
+## Refusals, clarifying questions and notices
 
-```json
+- **Refusals.** A refused question returns HTTP 200 with `blocked: true` and a `block_reason`, and is not billed (`usage.tokens: 0`):
+  - `safety` — the platform safety gate (always takes precedence);
+  - `guardrail` — the safety screen's verdict, with `block_category` (for example `self_harm`, `dangerous_dosing`, `out_of_scope`, `jailbreak`) and, when given, a one-line `block_detail`;
+  - `guardrail_unavailable` — the safety screen could not give a verdict, so the question was refused rather than answered unscreened (`data.answer`: “Safety screening is temporarily unavailable; please retry shortly.”). Retry after a short delay;
+  - `tenant_policy` — your organization's published policy (`data.policy` gives `version`, `reason` and `terms`).
+- **Crisis and harm.** A message indicating risk of self-harm receives a supportive reply with crisis resources (in the US, call or text 988). Requests to harm another person or to falsify a prescription or record are declined.
+- **Clarify-first.** A question too vague to answer safely (for example a dose question that names no drug) returns HTTP 200 with `data.clarification_needed: true`, `data.clarify_reason` (`dose_no_drug`, `unresolved_referent`, `vague_levels` or `best_without_patient`), one clarifying question in `data.answer`, empty `citations` and `usage.tokens: 0` (not billed). It never applies to a follow-up turn or when `patient_context` is sent.
+- **PMIDs and DOIs that do not exist.** When the question names a PMID that PubMed has no record of (or a DOI the DOI registry has no record of), the answer opens with a notice saying so (“PMID … was not found in PubMed.”), and the sources cited are other studies on the topic. This applies to JSON, SSE and job answers; it is part of `answer`, with no separate field. An ID that could not be checked is never reported as missing.
+
+## Doses and dose holds
+
+Doses are part of the `answer` text; there is no separate dose field.
+
+- **Sourced doses only.** A dose question about a named compound is answered with published doses — product label, guideline, Hormonaly protocol, published human studies (with PMIDs) or a reference book — each with its source, regulatory status, evidence level and limitations. Doses are quoted as their source gives them. When no source gives a human dose for a compound, the answer says so instead of giving one. Dose figures the writer produces without a source are not shown.
+- **`protocol_dosing`** (default `true`). An answer about a compound that has a Hormonaly protocol carries a `## Hormonaly protocol dosing` section with that protocol's dosing rows, notes and monitoring, and doses cited to a reference book are shown. Send `false` when your own protocol applies your clinic's formulary and dose rules: the protocol section and book-only doses are then left out, and doses come only from a product label or a reviewed guideline.
+- **Dose holds.** Specific doses are withheld — with a one-line notice beginning “Specific doses are not shown”, and the safety advice kept — when the question, thread or `patient_context` indicates:
+  - pregnancy, possible pregnancy or trying to conceive (not applied to a male patient whose only mention is his own plan to conceive);
+  - breastfeeding;
+  - a child or adolescent patient (under 18);
+  - kidney or liver impairment (study and research-use doses of research-only or unlabelled compounds).
+
+  A sections answer shows a withheld section's heading with the “Not shown in this answer” note and lists it in `withheld_sections`.
+
+Output augments, and never replaces, the judgment of a licensed healthcare professional.
+
+## Follow-ups and conversation threads
+
+- **Stored threads:** send your own `conversation_id` (1–128 characters: letters, digits, `_ - . :`, starting with a letter or digit) on `/helix/query` or in a `/helix/jobs` query payload. Each answered turn is stored encrypted, readable only by your organization and API key, for 24 hours after the last turn, up to 20 turns. Follow-ups are answered — and safety-screened — in that context. Refused or failed turns are not stored. The id is echoed in `data.conversation_id`, the SSE `done` event and `X-Helix-Conversation-Id`; `X-Helix-Conversation-Stored: false` means the turn was not kept (send `history` instead). A malformed id returns `400 invalid_conversation_id`.
+- **Stateless:** send earlier turns yourself in `history` (oldest first, roles `user` / `assistant`, at most 20 turns, 8,000 characters each, 32,000 in total). `history` takes precedence over a stored thread.
+
+## Async jobs
+
+```http
+POST /helix/jobs
+Content-Type: application/json
+
 { "type": "query", "payload": { "question": "What is the evidence for metformin in PCOS?" } }
 ```
 
-#### GET /helix/health
-
-Service health check. No authentication required.
-
-```json
-{ "status": "ok" }
-```
-
----
-
-## MCP Server — Tool Schema
-
-Package: `@hormonaly/mcp-server`
-
-The Hormonaly MCP server exposes 17 tools that allow Claude Desktop, Cursor, or any MCP-compatible agent to query the full Helix clinical intelligence stack directly — with no HTTP client code required on your side.
-
-### Installation (Claude Desktop)
-
-The MCP server source is available in our GitHub repository. Clone and build locally:
-
-```bash
-git clone https://github.com/Hormonaly-ai/hormonaly-public.git
-cd hormonaly-public/mcp/hormonaly-mcp-server
-npm install && npm run build
-```
-
-Then configure Claude Desktop as follows:
-
-```json
-// ~/Library/Application Support/Claude/claude_desktop_config.json
-{
-  "mcpServers": {
-    "hormonaly": {
-      "command": "node",
-      "args": ["/path/to/hormonaly-mcp-server/dist/index.js"],
-      "env": {
-        "HORMONALY_API_URL": "https://api.hormonaly.ai",
-        "HORMONALY_API_KEY": "hk_live_YOUR_PARTNER_API_KEY"
-      }
-    }
-  }
-}
-```
-
-Restart Claude Desktop — tools appear immediately.
-
-HTTP/SSE mode (for server-side agents). Every request must carry the caller's own partner key as `x-api-key: hk_…` (or `Authorization: Bearer hk_…`); a key in the server's environment is never used remotely:
-
-```bash
-HTTP_PORT=3100 node dist/index.js
-# Streamable HTTP: POST http://localhost:3100/mcp        (x-api-key required)
-# SSE (legacy):    GET  http://localhost:3100/sse        (x-api-key required)
-#                  POST http://localhost:3100/messages   (same key as the /sse connection)
-# Health:          GET  http://localhost:3100/health
-```
-
-See the `mcp/README.md` for full setup instructions.
-
-### Remote MCP — Claude.ai One-Click Connect
-
-Live · Published May 2026 · Registry: registry.modelcontextprotocol.io
-
-The Hormonaly MCP server is deployed as a remote HTTP/SSE server and listed on the official MCP Registry as `io.github.Hormonaly-ai/hormonaly`. Enterprise customers using Claude.ai get a one-click Connect experience — no local installation, no Docker, no `claude_desktop_config.json` edits required.
-
-| Property | Value |
-|---|---|
-| SSE endpoint | https://mcp.hormonaly.ai/sse |
-| Registry ID | io.github.Hormonaly-ai/hormonaly |
-| Auth header | x-api-key: hk_live_... (Partner API key) |
-| Infrastructure | GCP Cloud Run · Cloudflare DNS · TLS provisioned by GCP |
-
-**One-Click Connect Flow (Claude.ai Enterprise)**
-
-1. Claude.ai discovers Hormonaly via the MCP Registry — no manual URL entry needed
-2. User clicks Connect — Claude prompts: "Enter your x-api-key"
-3. User pastes their `hk_live_...` Partner API key (generated in the Partner Portal → API Keys)
-4. All 17 tools activate immediately in the conversation
-
-### Authentication & Access Tiers
-
-| Tool group | Auth required | Examples |
-|---|---|---|
-| Protocol, Evidence, Compound tools (9 tools) | None — public read access over stdio | protocol_search, compound_get_dosing |
-| Helix & agentic tools, plus evidence_grade (8 tools) | Partner API key | helix_query, run_clinical_workflow, helix_deep_analysis, evidence_grade |
-
-The MCP server authenticates with a partner API key only; there are no session-cookie or admin tools. Partner API keys start with `hk_live_` (`hk_test_` for sandbox) and are generated in the Partner Portal. Over the remote HTTP/SSE transports every request needs the key in the `x-api-key` header, public tools included — Claude.ai will prompt for it on first connect.
-
-### Full Tool Schema
-
-#### Helix Tools
-
-| Tool | Description | Auth |
-|---|---|---|
-| helix_query | Clinical question → evidence-graded answer with citations and confidence score | API key |
-| helix_compare | Compare 2–3 compounds head-to-head (Advanced/Enterprise) | API key |
-| helix_protocol | Get all protocols for a compound from the Helix API | API key |
-| helix_dossier_start | Start an async dossier generation job (Advanced/Enterprise) | API key |
-| helix_dossier_status | Poll dossier job status by job_id | API key |
-| helix_deep_analysis | Extended analysis with full RAG pipeline, Three-Lens scoring, and PMID citation list | API key |
-| run_clinical_workflow | Full supervisor/worker multi-agent workflow for complex clinical questions | API key |
-
-#### Protocol Tools
-
-| Tool | Description | Auth |
-|---|---|---|
-| protocol_search | Search protocol library by compound, category, or condition | Public (no auth) |
-| protocol_get | Get full protocol details by ID or slug | Public (no auth) |
-| protocol_list_categories | List all 31+ protocol categories with counts | Public (no auth) |
-| protocol_get_interactions | Check interactions between a set of compounds | Public (no auth) |
-
-#### Evidence Tools
-
-| Tool | Description | Auth |
-|---|---|---|
-| evidence_search | Search PubMed for research on a compound or condition | Public (no auth) |
-| evidence_get | Get full evidence record by ID | Public (no auth) |
-| evidence_grade | Grade a set of PMID references using GRADE framework — returns A/B/C/D per study with rationale | API key |
-
-#### Compound Tools
-
-| Tool | Description | Auth |
-|---|---|---|
-| compound_search | Search the compound database by name or category | Public (no auth) |
-| compound_get_interactions | Get all known interactions for a compound slug | Public (no auth) |
-| compound_get_dosing | Get evidence-based dosing ranges, routes, and cycle guidance | Public (no auth) |
-
-#### Agentic Workflow Tools
-
-Two tools activate the full multi-agent pipeline:
-
-**run_clinical_workflow** — Supervisor/worker pattern. Decomposes complex clinical questions into 3–4 parallel sub-tasks (evidence search, interaction check, protocol lookup, clinical synthesis), dispatches specialist agents, and returns a synthesized report with `orchestration_steps[]` showing each agent's task, result, timing, and confidence. Latency: 30–90 seconds for complex queries.
-
-**helix_deep_analysis** — Extended deep analysis using the full RAG pipeline. Returns Three-Lens scoring across three independent clinical lenses (Longevity / Health & Disease / Performance), full PMID citation list, confidence breakdown by section, and overall evidence grade (A–D).
-
-### MCP Tool Input Schemas
-
-All 17 tool schemas. The `inputSchema` block is what Claude Desktop and MCP clients use to validate parameters before sending.
-
-#### helix_query
-
-```json
-{
-  "name": "helix_query",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "question": { "type": "string", "description": "Clinical question", "maxLength": 10000 },
-      "language": { "type": "string", "enum": ["en","ar"], "default": "en" },
-      "detail_level": { "type": "string", "enum": ["clinical","summary"], "default": "clinical" },
-      "include_citations":{ "type": "boolean", "default": true },
-      "include_three_lens":{ "type": "boolean", "default": false },
-      "api_key": { "type": "string", "description": "Override env API key" }
-    },
-    "required": ["question"]
-  }
-}
-```
-
-#### helix_compare (Advanced/Enterprise)
-
-```json
-{
-  "name": "helix_compare",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "compounds": { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 3 },
-      "indication": { "type": "string", "default": "General comparison" },
-      "language": { "type": "string", "enum": ["en","ar"], "default": "en" },
-      "api_key": { "type": "string" }
-    },
-    "required": ["compounds"]
-  }
-}
-```
-
-#### helix_protocol
-
-```json
-{
-  "name": "helix_protocol",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "compound": { "type": "string", "maxLength": 200 },
-      "language": { "type": "string", "enum": ["en","ar"], "default": "en" },
-      "api_key": { "type": "string" }
-    },
-    "required": ["compound"]
-  }
-}
-```
-
-#### helix_dossier_start (Advanced/Enterprise)
-
-```json
-{
-  "name": "helix_dossier_start",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "compound": { "type": "string", "maxLength": 500 },
-      "language": { "type": "string", "enum": ["en","ar"], "default": "en" },
-      "api_key": { "type": "string" }
-    },
-    "required": ["compound"]
-  }
-}
-```
-
-#### helix_dossier_status
-
-```json
-{
-  "name": "helix_dossier_status",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "job_id": { "type": "string" },
-      "api_key": { "type": "string" }
-    },
-    "required": ["job_id"]
-  }
-}
-```
-
-#### helix_deep_analysis
-
-```json
-{
-  "name": "helix_deep_analysis",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "topic": { "type": "string", "description": "Clinical topic for deep analysis", "maxLength": 10000 },
-      "language": { "type": "string", "enum": ["en","ar"], "default": "en" },
-      "api_key": { "type": "string" }
-    },
-    "required": ["topic"]
-  }
-}
-```
-
-#### run_clinical_workflow
-
-```json
-{
-  "name": "run_clinical_workflow",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "question": { "type": "string", "description": "Complex clinical question", "maxLength": 10000 },
-      "patient_context": { "type": "string", "description": "Optional: age, sex, conditions, medications" },
-      "language": { "type": "string", "enum": ["en","ar"], "default": "en" },
-      "api_key": { "type": "string" }
-    },
-    "required": ["question"]
-  }
-}
-```
-
-#### protocol_search
-
-```json
-{
-  "name": "protocol_search",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "query": { "type": "string" },
-      "category": { "type": "string", "description": "e.g. 'weight-loss', 'hormones'" },
-      "limit": { "type": "number", "default": 10 }
-    },
-    "required": ["query"]
-  }
-}
-```
-
-#### protocol_get
-
-```json
-{
-  "name": "protocol_get",
-  "inputSchema": {
-    "type": "object",
-    "properties": { "id": { "type": "string" } },
-    "required": ["id"]
-  }
-}
-```
-
-#### protocol_list_categories
-
-```json
-{
-  "name": "protocol_list_categories",
-  "inputSchema": { "type": "object", "properties": {} }
-}
-```
-
-#### protocol_get_interactions
-
-```json
-{
-  "name": "protocol_get_interactions",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "compounds": { "type": "array", "items": { "type": "string" }, "minItems": 2,
-      "description": "Compound slugs to screen" }
-    },
-    "required": ["compounds"]
-  }
-}
-```
-
-#### evidence_search
-
-```json
-{
-  "name": "evidence_search",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "compound": { "type": "string" },
-      "max_results": { "type": "number", "default": 10 }
-    },
-    "required": ["compound"]
-  }
-}
-```
-
-#### evidence_get
-
-```json
-{
-  "name": "evidence_get",
-  "inputSchema": {
-    "type": "object",
-    "properties": { "id": { "type": "string" } },
-    "required": ["id"]
-  }
-}
-```
-
-#### evidence_grade
-
-```json
-{
-  "name": "evidence_grade",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "ids": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 20,
-      "description": "Evidence record IDs to GRADE-score" },
-      "api_key": { "type": "string", "description": "Helix API key" }
-    },
-    "required": ["ids"]
-  }
-}
-```
-
-#### compound_search
-
-```json
-{
-  "name": "compound_search",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "query": { "type": "string" },
-      "category": { "type": "string" }
-    },
-    "required": ["query"]
-  }
-}
-```
-
-#### compound_get_interactions
-
-```json
-{
-  "name": "compound_get_interactions",
-  "inputSchema": {
-    "type": "object",
-    "properties": { "slug": { "type": "string", "description": "e.g. 'semaglutide'" } },
-    "required": ["slug"]
-  }
-}
-```
-
-#### compound_get_dosing
-
-```json
-{
-  "name": "compound_get_dosing",
-  "inputSchema": {
-    "type": "object",
-    "properties": { "slug": { "type": "string", "description": "e.g. 'testosterone-cypionate'" } },
-    "required": ["slug"]
-  }
-}
-```
-
-## Authentication
-
-Hormonaly uses two independent auth systems — do not mix them:
-
-### 1. Helix Data API — Bearer Token
-
-All authenticated `/api/v1/*` endpoints require: `Authorization: Bearer hk_live_...`
-
-API keys are generated in the Partner Portal (API & Usage → API Keys, `/partner/api`). Live keys start with `hk_live_`, sandbox keys with `hk_test_`. Keys are SHA-256 hashed before storage. The plaintext key is shown exactly once, when it is generated — store it immediately in your secrets manager. If lost, revoke and generate a new one; there is no recovery path. REST `/api/v1/*` endpoints expect the key in the `Authorization: Bearer` header; the remote MCP server expects it in the `x-api-key: hk_live_...` header.
-
-### 2. Partner Portal — Session Auth
-
-The Partner Portal (`/partner/*`) uses session-based authentication. Log in at `/partner/login` with email + password. This session does not grant access to the data API.
-
-### Key Lifecycle
-
-1. **Generate** — In the Partner Portal. The full key is shown ONCE; copy it immediately.
-2. **Multiple active keys** — Creating a new key does NOT revoke existing keys.
-3. **Revoke** — Instant. Any request using that key returns 401 immediately.
-4. **Lost key** — Revoke it and generate a new key in the Partner Portal. No plaintext recovery.
-
-## Rate Limits & Quotas
-
-| Plan | Monthly Base | Tokens Included | Rate Limit | Overage Rate | Hard Cap |
-|---|---|---|---|---|---|
-| API Starter | $499 | 5M tokens | Per partner (default 60 req/min) | $100 / 1M | 10M tokens (then 429) |
-| API Advanced | $1,999 | 25M tokens | Per partner (default 60 req/min) | $80 / 1M | 75M tokens (then 429) |
-| API Enterprise | $4,999 | 75M tokens | Per partner (default 60 req/min) | $25 / 1M | None (overage billed) |
-
-Rate limits are **per partner** (all of a partner's keys share one limit), **default 60 requests per minute**, counted in a **fixed** 60-second window. Your account's limit is returned on every authenticated response in `X-RateLimit-Limit`, with `X-RateLimit-Remaining` and `X-RateLimit-Reset` (Unix seconds). Over the limit: HTTP 429 `rate_limit_exceeded` with a `Retry-After` header. The monthly token cap is the tighter of your account's cap and the plan's hard cap; past it, live keys get 429 `monthly_budget_exceeded` until the 1st.
-
-### Response Latency
-
-| Endpoint | P50 latency |
-|---|---|
-| POST /api/v1/helix/query | 20–35 seconds buffered (clinical); first streamed text within a few seconds |
-| POST /api/v1/scribe/generate | 15–45 seconds |
-| GET /api/v1/helix/protocols/:compound | < 200ms |
-| run_clinical_workflow (MCP) | 30–90 seconds |
-
-### usage Object
-
-Every `POST /api/v1/helix/query` response includes a `usage` object for that request:
-
-```json
-{
-  "usage": {
-    "tokens": 14746,
-    "latency_ms": 25000,
-    "cache": "MISS"
-  }
-}
-```
-
-- `tokens` — tokens billed for this request. 0 for a cache hit (`"cache": "HIT"`) and for a refused request.
-- `original_tokens` — cache hits only: tokens the original generation used (not billed again).
-- `latency_ms` — server-side latency.
-
-Month-to-date totals: `GET /api/v1/helix/usage`.
-
-## Errors & Status Codes
-
-Errors use the standard envelope with a lowercase, machine-readable `error` code:
-
-```json
-{
-  "success": false,
-  "error": "rate_limit_exceeded",
-  "message": "Rate limit exceeded. Maximum 60 requests per minute. Retry after 12 seconds."
-}
-```
-
-Authentication, budget and rate-limit rejections from the middleware carry `error` and `message` without the `success` key. Some errors add fields such as `retryAfter`, `budget` and `used`.
-
-| Status | error | Meaning | Recommended client behavior |
-|---|---|---|---|
-| 400 | validation_error | Malformed request or missing/invalid field | Fix the request; do not retry as-is |
-| 400 | invalid_idempotency_key | `Idempotency-Key` not 1–255 characters of letters, digits, `_ - . :` | Send a valid key (a UUID works); nothing was processed or billed |
-| 400 | prompt_injection | Instruction-like or role-changing text in a free-text field | Remove it and retry |
-| 401 | authentication_required | No `Authorization` header | Send `Authorization: Bearer hk_live_...` |
-| 401 | invalid_api_key | Key not recognized or revoked | Generate a new key in the Partner Portal |
-| 403 | tier_insufficient | Endpoint requires the Advanced or Enterprise tier | Upgrade plan |
-| 403 | endpoint_not_allowed | Path not in your account's allowed endpoints | Contact sales |
-| 403 | partner_not_active / subscription_canceled | Account pending, suspended, or subscription canceled | Contact info@hormonaly.ai |
-| 404 | not_found / job_not_found | Compound, protocol, or job ID does not exist | Verify identifier |
-| 409 | idempotency_key_in_flight | A request with this key is still running | Retry after `Retry-After` with the same body |
-| 413 | payload_too_large | Body over 5 MB | Send a smaller body |
-| 415 | unsupported_media_type | Body is not `application/json` | Set `Content-Type: application/json` |
-| 422 | idempotency_key_reuse_mismatch | Key already used with a different body | Use a fresh key, or resend the original body |
-| 429 | rate_limit_exceeded | Per-minute request rate exceeded | Honor the `Retry-After` header |
-| 429 | monthly_budget_exceeded | Monthly token cap reached | Wait for the 1st or contact billing |
-| 500 | internal_error | Unexpected server error | Retry with exponential backoff (max 3 attempts) |
-| 503 | service_overloaded / service_unavailable | AI service busy or unavailable | Retry with exponential backoff |
-| 504 | gateway_timeout / timeout | The answer did not finish in time | Retry, or use streaming or `POST /helix/jobs` |
-
-The OpenAPI spec lists the codes each endpoint can return.
-
-## Subscription Tiers
-
-Three tiers: **API Starter**, **API Advanced** and **API Enterprise** (tier keys `starter`, `professional` and `enterprise`; `professional` is sold as API Advanced). Only dossier and compare are tier-gated; tiers otherwise govern volume.
-
-| | API Starter | API Advanced | API Enterprise |
-|---|---|---|---|
-| Monthly base | $499 | $1,999 | $4,999 |
-| Tokens included / month | 5,000,000 | 25,000,000 | 75,000,000 |
-| Overage rate | $100 / 1M tokens | $80 / 1M tokens | $25 / 1M tokens |
-| Hard cap | 10M tokens — then 429 | 75M tokens — then 429 | None (overage billed) |
-| Rate limit | Per partner, default 60 req/min | Per partner, default 60 req/min | Per partner, default 60 req/min |
-
-| Feature | API Starter | API Advanced | API Enterprise |
-|---|---|---|---|
-| /api/v1/helix/query | Yes | Yes | Yes |
-| /api/v1/scribe/generate | Yes | Yes | Yes |
-| /api/v1/helix/dossier | No — 403 | Yes | Yes |
-| /api/v1/helix/compare | No — 403 | Yes | Yes |
-| White-label portal | No | No | Yes |
-| BAA (HIPAA) | No | No | Yes |
-| Dedicated support | No | No | Yes |
-
-## Scribe API
-
-Mounted at `/api/v1/scribe`. Available on all plans.
-
-### POST /scribe/generate
+- `type` is `query` or `scribe` (`400 invalid_type` otherwise); `payload` is the body of `/helix/query` or `/scribe/generate`, with the same limits, endpoint access, safety screen and policy (`400 invalid_payload` when it is not an object). A query payload accepts `outputMode`, `verbosity` and `pipeline`.
+- The response is **202** with `job_id`, `status: "pending"`, `estimated_ms` and `poll_url` (also in `Location`). A question refused at submission is answered at once with HTTP 200 and `blocked: true`.
+- Poll `GET /helix/jobs/{jobId}` every 2–5 s. `status` is `pending` (with `elapsed_ms`, `estimated_ms`), then `done` (`result` is the same body the synchronous endpoint returns, including its `usage`), `failed` (`error: "job_processing_failed"`) or `cancelled`. A job whose worker stopped is reported as `failed`.
+- Cancel with `DELETE /helix/jobs/{jobId}` (or `POST /helix/jobs/{jobId}/cancel`). A job not yet started is never run; one already running finishes its current step, its result is not stored, and work already done is billed. A job already `done`, `failed` or `cancelled` returns `409 job_not_cancellable`.
+- Results are kept for 24 hours, then `404 job_not_found`. `Idempotency-Key` on submit returns the original `job_id`. With a webhook URL set you also receive `job.completed` ([Webhooks](#webhooks)).
+
+## Dossiers, comparisons and protocols
+
+- **`POST /helix/dossier`** `{ "compound": "semaglutide", "language": "en" }` starts an evidence dossier (Advanced / Enterprise) and returns a `job_id`. Poll `GET /helix/dossier/{jobId}` until `status` is `completed` or `failed` (`processing` before that); the result carries `title`, `executive_summary`, `citations`, `grade`, `recommendation`, `confidence` (0–100) and `pdf_url`. Reading a dossier is not tier-gated. Dossiers do not emit webhooks.
+- **`POST /helix/compare`** `{ "compounds": ["testosterone cypionate", "testosterone enanthate"], "indication": "Hypogonadism" }` compares 2–3 compounds (Advanced / Enterprise). `indication` defaults to “General comparison”.
+- **`GET /helix/protocols/{compound}`** returns the compound's protocols with evidence grades, regulatory status and summaries; unknown compounds return 404. Use `GET /helix/protocols/resolve?name=` to get a canonical id first.
+
+## Scribe: clinical notes
 
 ```bash
 curl -X POST https://api.hormonaly.ai/api/v1/scribe/generate \
   -H "Authorization: Bearer hk_live_..." \
   -H "Content-Type: application/json" \
   -d '{
-    "protocols": [
-      { "name": "Testosterone Cypionate", "dose": "200 mg", "frequency": "weekly", "route": "IM" },
-      { "name": "Anastrozole", "dose": "0.5 mg", "frequency": "twice weekly", "route": "oral" }
-    ],
-    "clinical_context": "42M presenting for TRT follow-up. Reports improved energy and libido.",
+    "protocols": [ { "name": "Testosterone Cypionate", "dose": "100 mg", "frequency": "weekly", "route": "IM" } ],
+    "clinical_context": "Adult male with confirmed hypogonadism presenting for therapy follow-up.",
     "note_format": "soap",
-    "language": "en",
-    "lab_values": [
-      { "name": "Total Testosterone", "value": "850", "unit": "ng/dL" },
-      { "name": "Estradiol", "value": "32", "unit": "pg/mL" }
-    ]
+    "lab_values": [ { "name": "Total Testosterone", "value": "550", "unit": "ng/dL" } ]
   }'
 ```
 
-- `protocols` (required, 1–12 items, each with `name` and optional `compound`, `dose`, `frequency`, `route`, `duration`).
-- `clinical_context` (up to 10,000 characters), `lab_values`, `previous_note_context`.
-- `note_format`: `soap | dap | narrative` (default `soap`); `language`: `en | ar` (default `en`).
-- `stream: true` (or `Accept: text/event-stream`) returns SSE: `stage` events, one `content` event with the full note, then `done`.
+- `protocols` is required (1–12 items, each with `name` and optional `compound`, `dose`, `frequency`, `route`, `duration`); optional `clinical_context` (≤ 10,000 characters), `lab_values` (≤ 100 entries), `previous_note_context`.
+- `note_format`: `soap` (default), `dap` or `narrative`; `language`: `en` (default) or `ar`.
+- `stream: true` (or `Accept: text/event-stream`) returns `stage` events, one `content` event with the note, then `done`.
+- The response carries `data.format`, `content`, `sections`, `protocols_summary`, `monitoring_plan`, `disclaimers`, `confidence_score` and `interaction_alerts`; `meta` (`latency_ms`, `protocol_count`, `language`, `note_format`); and `usage.tokens`. When crisis wording appears in the input, the note opens with a crisis notice and `data.crisis_notice` is set. Dose holds also apply to notes: a generated dose figure is replaced by a placeholder for the populations listed under [Dose holds](#doses-and-dose-holds), and uncited doses of research-only compounds are not shown; doses the clinician entered are kept. Every note must be reviewed by a licensed clinician.
+- Supports `Idempotency-Key`; Scribe replays carry `Idempotency-Replay: true`, and a retry while the first request with the same key is still running gets `409 idempotency_key_in_flight` with `Retry-After`.
 
-Response (abridged):
+## Organization policy, provenance and protocol versions
 
-```json
-{
-  "success": true,
-  "data": {
-    "format": "soap",
-    "content": "SUBJECTIVE:\nPatient is a 42-year-old male presenting for TRT follow-up...",
-    "sections": { "subjective": "...", "objective": "...", "assessment": "...", "plan": "..." },
-    "protocols_summary": "Testosterone Cypionate 200 mg IM weekly, Anastrozole 0.5 mg PO twice weekly",
-    "monitoring_plan": "Repeat labs in 8 weeks: Total T, Free T, Estradiol, CBC, PSA",
-    "disclaimers": ["AI-generated note -- must be reviewed by a licensed provider."],
-    "confidence_score": 0.88,
-    "interaction_alerts": []
-  },
-  "meta": { "latency_ms": 4200, "protocol_count": 2, "language": "en", "note_format": "soap" }
-}
-```
+- **Policy.** Publish an organization policy to restrict what Helix answers for your keys (for example, which compounds may be discussed). Precedence is fixed: platform safety, then evidence grading, then your policy — a policy can only restrict. Draft with `PUT /helix/policy/draft`, dry-run with `POST /helix/policy/evaluate` (not billed), then `POST /helix/policy/publish` (live key). The published policy applies to `/helix/query` and query jobs, and to the compounds named in `/helix/compare` and `/helix/dossier`. A refused request returns `blocked: true`, `block_reason: "tenant_policy"`. If the policy cannot be loaded, the request is refused with `503 policy_unavailable` rather than answered without it.
+- **Provenance.** `GET /helix/provenance/{traceId}` (the `X-Request-Id` / `x-trace-id` returned with an answer) gives an append-only record of what produced it: content hashes, retrieved PMIDs, the version of each protocol it drew on, the corpus version and the policy version. Cached replays and refused requests have no record.
+- **Protocol versions.** `GET /helix/protocols/{id}/versions` lists every reviewed version of a protocol; `GET /helix/protocols/{id}/as-of?date=` returns what it said at a point in time.
 
-Supports `Idempotency-Key` (a replay carries `Idempotency-Replay: true`). Recommended client timeout: 100 seconds.
+## Rate limits, token budgets & headers
 
-### GET /scribe/health
+- **Rate limit:** per partner (all your keys share it), default **60 requests per minute**, fixed 60-second window. Over the limit: `429 rate_limit_exceeded` with `Retry-After` (seconds) and `retryAfter` in the body.
+- **Monthly token cap:** the tighter of your account's cap and your plan's hard cap. Past it, live keys get `429 monthly_budget_exceeded` (body includes `budget` and `used`; no `Retry-After`; resets on the 1st). Sandbox keys get `429 sandbox_budget_exceeded` when their allowance runs out. You are alerted by email and by the `usage.threshold_reached` webhook at 80% and 100% of included tokens and at the cap.
+- **Usage:** each `/helix/query` response has `usage.tokens`, `usage.latency_ms` and `usage.cache`; `GET /helix/usage` gives totals by day, endpoint, latency percentile and status.
 
-No authentication required.
+Response headers:
 
-## Security & Compliance
-
-### Security Controls
-
-| Control | Implementation |
+| Header | |
 |---|---|
-| API key storage | SHA-256 hash only — plaintext never stored |
-| Rate limiting | Per partner, atomic SQL counter (fixed 60s window, cross-instance safe) |
-| Budget enforcement | Pre-call check; 429 before any LLM tokens consumed |
-| Session fixation | regenerate() on every login |
-| IDOR protection | All dossiers and engagement records are ownership-checked |
-| Mass assignment | Clean — all inputs validated |
-| Search injection | All ILIKE/tsquery parameterized via Drizzle ORM |
-| Webhook security | HMAC-SHA256 signature verification (Stripe + Resend); idempotency on all events |
-| Path traversal | Boundary whitelist on all file-serving endpoints |
-| Auth rate limiting | All auth endpoints independently rate-limited (PG-backed, cross-instance) |
-| TLS | TLS 1.3 in transit; AES-256 at rest |
-| WAF | Cloud Armor active; scanner traffic blocked |
-| CSP / HSTS / CORS | All headers configured; report-uri Sentry telemetry active |
-| Clinical guardrails | NVIDIA NeMo · nvidia/llama-3.1-nemotron-nano-8b-v1 (input PII redaction + off-topic filter) · nvidia/llama-3.3-nemotron-super-49b-v1 (citation grounding + dosing safety scan) |
-| Supply chain | private: true in package.json; dependency audit clean (Mar 2026) |
+| `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` | Per-minute limit, remaining, reset (Unix seconds) |
+| `Retry-After` | On `429 rate_limit_exceeded` (and Scribe's `409 idempotency_key_in_flight`) |
+| `X-Token-Budget-Limit`, `X-Token-Budget-Used`, `X-Token-Budget-Remaining` | Month-to-date tokens against your cap (sandbox keys: against the sandbox allowance). Plans without a cap get `X-Token-Budget-Used` only |
+| `X-Helix-Key-Mode`, `X-Helix-Sandbox` | `live` / `test`; `true` on sandbox keys |
+| `X-Request-Id`, `x-trace-id` | The request's id — quote it to support; use it for provenance |
+| `X-Helix-Cache` | `HIT` or `MISS` |
+| `X-Helix-Response-Time` | Server-side time |
+| `X-Helix-Conversation-Id`, `X-Helix-Conversation-Stored` | Threads |
+| `X-API-Version` | API version (currently `2.0.0`) |
+| `X-Model-Version` | Opaque label for the answering configuration (`helix-…`); it changes when answer behaviour may change. Use it for drift detection only |
+| `Idempotency-Replayed` (Helix), `Idempotency-Replay` (Scribe) | `true` on an idempotent replay |
+| `X-Billing-Status` | `past_due` when a payment needs attention |
+| `Location` | On `202` job responses |
 
-### Compliance Posture
+## Errors
 
-- **HIPAA-aligned architecture** — No PHI stored by default; patient data is session-scoped unless the Clients feature is explicitly enabled.
-- **BAA available** — Enterprise customers receive a Business Associate Agreement.
-- **Encryption** — TLS 1.3 in transit, AES-256 at rest, geographically redundant encrypted backups.
-- **Audit logging** — All auth events, API key usage, AI calls, and admin actions written to a tamper-evident audit log.
-- **Data residency** — GCC-region and EU residency available on request.
-- **Infrastructure** — GCP (us-central1), Cloud Run (autoscaling), Cloud SQL PostgreSQL + pgvector.
-
-GCP inherits: SOC 2 Type II, ISO 27001, HIPAA, PCI DSS, 150+ compliance certifications at the infrastructure layer.
-
-### AI Safety
-
-- NVIDIA NeMo safety layer on every query: input PII redaction + off-topic/harm-framing filter (nvidia/llama-3.1-nemotron-nano-8b-v1, self-hosted on H100); output dosing safety scan with inline warnings.
-- PEPTIDE_SAFETY_FOOTER and HELIX_REGULATORY_RULES active on all responses.
-- No model training on user data — query data is not used to train or fine-tune any third-party model. Production interactions are quality-filtered and used exclusively in the Hormonaly-1 Data Flywheel (see [Hormonaly-1 LLM](#hormonaly-1-llm)).
-
-Internal benchmarks (May 2026):
-
-| Dimension | Score |
-|---|---|
-| Citation-grounding pass rate | 100% |
-| Safety block rate (on flagged inputs) | 96% |
-| RAG retrieval pass rate | 99% |
-| Citation faithfulness (PMID-verified) | 97% |
-
-### Uptime
-
-- **Target SLA** — 99.9% monthly uptime for all production API endpoints.
-- **P1 incidents** — Acknowledged within 15 minutes, resolved within 4 hours.
-- **Status** — `GET https://api.hormonaly.ai/api/v1/helix/status` (authenticated) and `GET /api/v1/helix/health`
-- **Maintenance** — Announced ≥ 72 hours in advance.
-
-## Getting Access
-
-### 1. Request Partner API Access
-
-Contact the Hormonaly team to request a Partner API account:
-
-- **Email:** info@hormonaly.ai
-- **Enterprise / BD:** hormonaly.ai/about
-- **Plans:** hormonaly.ai/pricing
-
-Once your account is approved you receive a Partner Portal invitation. Generate your API key in the Partner Portal (API & Usage → API Keys, `/partner/api`); it is shown once.
-
-### 2. Request Hormonaly-1 LLM Licensing
-
-For enterprise integrators interested in licensing Hormonaly-1 for white-label or embedded clinical AI deployments:
-
-- **LLM Licensing:** partnerships@hormonaly.ai — subject: Hormonaly-1 Licensing Inquiry
-- **LLM page:** hormonaly.ai/hormonaly-llm
-
-See the [Hormonaly-1 LLM](#hormonaly-1-llm) section for full model details and licensing tiers.
-
-### 3. First API Call
-
-```bash
-curl -X POST https://api.hormonaly.ai/api/v1/helix/query \
-  -H "Authorization: Bearer hk_live_..." \
-  -H "Content-Type: application/json" \
-  -d '{"question": "What is the evidence for semaglutide in metabolic optimization?"}'
-```
-
-Buffered clinical answers take about 20–35 seconds; set a client timeout of at least 100 seconds, or stream with `-H "Accept: text/event-stream"`.
-
-### 4. OpenAPI Spec
-
-```bash
-curl https://api.hormonaly.ai/openapi.json
-```
-
-### 5. Full Documentation
-
-| Resource | URL |
-|---|---|
-| API Reference | hormonaly.ai/api-docs |
-| Technical Manual | hormonaly.ai/manual |
-| Partner Portal | hormonaly.ai/partner/login |
-| Integration Guide | hormonaly.ai/integration-guide |
-| Platform | hormonaly.ai |
-| About / Leadership | hormonaly.ai/about |
-
-## Three-Lens Scoring
-
-Three-Lens is Hormonaly's proprietary multi-domain evidence scoring framework. It evaluates a compound independently through three clinical lenses, producing per-lens efficacy and safety scores, an evidence level (A–E), and a synthesized overall recommendation.
-
-### Lenses
-
-| Lens | Domain Label | Focus | Key Endpoints |
+| Status | `error` | Meaning | What to do |
 |---|---|---|---|
-| longevity | Longevity & Anti-Ageing | Slow or reverse biological ageing to extend healthspan and lifespan | Epigenetic clock deceleration, telomere dynamics, senescent cell clearance, NAD+ levels, mitochondrial function, autophagy markers |
-| health_disease | Health & Disease Prevention | Detect, prevent, or reverse chronic disease | CVD risk reduction, HbA1c, inflammatory markers (CRP, IL-6), blood pressure, lipid profile, insulin sensitivity |
-| performance | Performance Optimization | Elevate cognitive, metabolic, and physical function above baseline | VO2max, grip strength, cognitive processing speed, sleep quality, body composition, HRV, exercise recovery |
+| 400 | `validation_error`, `invalid_json`, `invalid_pagination` | Malformed or invalid request | Fix it; don't retry as-is |
+| 400 | `low_information_query` | The question has no readable words (not billed) | Send a real question |
+| 400 | `invalid_verbosity`, `invalid_output_mode`, `invalid_pipeline` | Unknown `verbosity`, `outputMode` or `pipeline` (not billed) | Use a documented value |
+| 400 | `invalid_conversation_id` | `conversation_id` does not match the allowed pattern | Fix the id |
+| 400 | `invalid_type`, `invalid_payload` | `/helix/jobs` body is not `{ type, payload }` | Fix the body |
+| 400 | `invalid_idempotency_key` | Key not 1–255 allowed characters | Send a valid key |
+| 400 | `prompt_injection` | Instruction-like text in a free-text field | Remove it |
+| 401 | `authentication_required` / `invalid_api_key` | Missing, unknown or revoked key | Send a valid `Authorization: Bearer` key |
+| 402 | `subscription_unpaid` | Billing needs attention | Update billing |
+| 403 | `tier_insufficient` | Dossier / compare on Starter | Upgrade |
+| 403 | `endpoint_not_allowed` | Path not on your allowlist | Contact us |
+| 403 | `partner_not_active` / `subscription_canceled` | Account pending, suspended or canceled | Contact us |
+| 404 | `not_found` / `job_not_found` | Unknown compound, protocol or job (or an expired job) | Check the identifier |
+| 409 | `idempotency_key_in_flight` | Scribe: same key still running | Retry after `Retry-After` |
+| 409 | `job_not_cancellable` | Job already `done`, `failed` or `cancelled` | Read `data.status` |
+| 413 | `payload_too_large` | Body over 5 MB | Send less |
+| 415 | `unsupported_media_type` | Not `application/json` | Set the content type |
+| 422 | `idempotency_key_reuse_mismatch` | Key reused with a different body | Use a fresh key |
+| 429 | `rate_limit_exceeded` / `monthly_budget_exceeded` / `sandbox_budget_exceeded` | Rate or token limit | Honour `Retry-After`; see above |
+| 500 | `internal_error` | Unexpected error | Retry with exponential backoff (max 3) |
+| 502 | `empty_response` | No answer generated | Retry or rephrase |
+| 503 | `service_unavailable` / `policy_unavailable` | Temporarily unavailable | Retry with backoff |
+| 504 | `gateway_timeout` | The buffered answer did not finish in time (`retry_with` suggests `detail_level: "summary"`) | Retry, stream, use `detail_level=summary` or a job |
 
-### Score Structure
+Some validation errors (for example an unsupported `language` or `detail_level`) carry the explanation in `error` itself rather than a code; treat any 400 as “fix the request”. The spec lists the codes each endpoint can return.
 
-Each lens returns a DomainScore object:
+## Webhooks
 
-```json
-{
-  "domain": "longevity",
-  "domainLabel": "Longevity & Anti-Ageing",
-  "efficacyScore": 7.4,
-  "safetyScore": 8.1,
-  "evidenceLevel": "C",
-  "evidenceLevelLabel": "Low",
-  "studyCount": 12,
-  "bestStudyType": "Randomized Controlled Trial",
-  "keyFindings": ["Demonstrated mTOR inhibition in human pilot (n=24)"],
-  "limitations": ["Most trials are short-duration (<12 weeks)"],
-  "relevantEndpoints": ["HbA1c", "fasting insulin", "body weight"]
-}
-```
+Set your webhook URL and generate a signing secret (`whsec_…`, shown once) in the Partner Portal (API & Usage → Webhook). URLs must be public HTTPS; redirects are not followed.
 
-### Evidence Levels (5-tier)
-
-| Level | Label | Description |
-|---|---|---|
-| A | High | Multiple consistent RCTs or meta-analyses |
-| B | Moderate | At least one RCT or multiple cohort studies |
-| C | Low | Case series, observational studies |
-| D | Very Low | Expert opinion / anecdotal |
-| E | Preclinical | Animal or in vitro studies only |
-
-### Overall Recommendations
-
-| Verdict | Meaning |
+| Event | When |
 |---|---|
-| ADOPT | Strong, consistent human evidence supports use |
-| CONSIDER | Reasonable evidence — use with informed consent and monitoring |
-| WATCH_AND_WAIT | Promising signals but insufficient evidence for routine use |
-| AVOID | Evidence against use or unacceptable safety risk |
-| INSUFFICIENT_DATA | Too little data to score meaningfully |
+| `job.completed` | A `/helix/jobs` job finished (`status` `done` or `failed`); payload `event`, `job_id`, `type`, `status`, `result`, `error`, `completed_at` |
+| `usage.threshold_reached` | 80% / 100% of included tokens, or the hard cap |
+| `protocol.updated` | Opt-in (`PUT /helix/webhooks/events`): a reviewed protocol version was published (metadata only) |
 
-### Requesting Three-Lens Scores
-
-Three-Lens is returned in `helix_query` when `include_three_lens: true`, and always in `helix_deep_analysis` and `run_clinical_workflow`:
-
-```bash
-curl -X POST https://api.hormonaly.ai/api/v1/helix/query \
-  -H "Authorization: Bearer hk_live_..." \
-  -H "Content-Type: application/json" \
-  -d '{"question": "What is the evidence for rapamycin in longevity?", "include_three_lens": true}'
-```
-
-## Webhook Events
-
-Hormonaly delivers async job results (dossiers, batch operations) to partner-configured webhook URLs. Configure in the Partner Portal under Settings → Webhooks.
-
-### Event Types
-
-| Event | Trigger | Payload Fields |
-|---|---|---|
-| job.completed | Async job finishes successfully | job_id, type, status: "completed", result, completed_at |
-| job.failed | Async job fails after all retries | job_id, type, status: "failed", error, completed_at |
-
-### Signature Verification
-
-Every delivery is signed with HMAC-SHA256. The signature is in the `X-Hormonaly-Signature` header:
-
-```
-X-Hormonaly-Signature: sha256=<hex_digest>
-```
+Deliveries carry `X-Hormonaly-Signature-V2: t=<unix>,v1=<hex>` (HMAC-SHA256 of `${t}.${rawBody}`), `X-Hormonaly-Timestamp`, and the legacy body-only `X-Hormonaly-Signature: sha256=<hex>`. Verify V2 and reject timestamps outside ±5 minutes:
 
 ```js
-const crypto = require('crypto');
-function verifyWebhook(secret, rawBody, receivedSig) {
-  const expected = 'sha256=' + crypto
-    .createHmac('sha256', secret)
-    .update(rawBody, 'utf8')
-    .digest('hex');
-  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(receivedSig));
+import crypto from "node:crypto";
+
+function verify(secret, rawBody, header) {
+  const parts = Object.fromEntries(header.split(",").map((p) => p.split("=")));
+  const t = Number(parts.t);
+  if (!t || Math.abs(Date.now() / 1000 - t) > 300) return false;
+  const expected = crypto.createHmac("sha256", secret).update(`${t}.${rawBody}`).digest("hex");
+  const a = Buffer.from(expected), b = Buffer.from(parts.v1 ?? "");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 ```
 
-Delivery policy: 3 attempts maximum, exponential back-off (1s → 8s → 64s), 10s timeout per attempt, HTTP 2xx = delivered.
+Deduplicate with `X-Hormonaly-Job-Id` (jobs) or `X-Hormonaly-Event-Id`. Delivery: up to 4 attempts (retries after 1 s, 8 s, 64 s) on a non-2xx response, network error or 10 s timeout. Each attempt is signed with its own timestamp. Deliveries are unsigned until you generate a secret.
 
-## API Versioning & Stability
+## Plans
 
-Current version: `/api/v1/`
+| | API Starter | API Advanced | API Enterprise |
+|---|---|---|---|
+| Monthly base | $499 | $1,999 | Custom, quoted per deployment |
+| Tokens included / month | 5M | 25M | 75M |
+| Overage | $100 / 1M tokens | $80 / 1M tokens | Custom volume pricing |
+| Hard cap | 10M tokens, then 429 | 75M tokens, then 429 | None |
+| Active API keys (per mode) | 3 | 10 | Unlimited |
+| `/helix/query`, jobs, protocols, Scribe | Yes | Yes | Yes |
+| `/helix/dossier`, `/helix/compare` | No (`403 tier_insufficient`) | Yes | Yes |
 
-| Tier | Indicator | Commitment |
-|---|---|---|
-| Stable | No label | Breaking changes announced ≥ 90 days in advance; old version supported ≥ 6 months after deprecation |
-| Beta | (beta) in docs | Interface may change; best-effort stability |
-| Deprecated | (deprecated) in docs | Scheduled for removal; migration path documented |
+Tier keys in the API are `starter`, `professional` (sold as API Advanced) and `enterprise`. Current prices: [hormonaly.ai/pricing](https://hormonaly.ai/pricing).
 
-### Changelog
+## MCP server
 
-| Date | Change |
-|---|---|
-| Jun 2026 | **Hormonaly-1 LLM launched** — proprietary clinical LLM live on NVIDIA H100 infrastructure; full model card, licensing path, and API integration notes added to public docs |
-| Jun 2026 | Overage rate corrected: Starter $100/1M, Advanced $80/1M, Enterprise $25/1M; design partners updated to 21; Hormonaly Library added |
-| Jun 2026 | Status emoji replaced with text labels for a cleaner format; Anabol.ai consumer harm-reduction platform added |
-| Jun 2026 | Added investors & strategic partners: KBW Ventures (portfolio company) and NVIDIA Inception / Innovation Lab grant |
-| Jun 2026 | NVIDIA models updated: NeMo guardrails upgraded to nvidia/llama-3.1-nemotron-nano-8b-v1; NIM inference model nvidia/llama-3.3-nemotron-super-49b-v1 documented |
-| Jun 2026 | Tier fallback chains corrected in Query Pipeline and Model Routing: TIER_2 now shows 3-deep chain; TIER_3 now shows 4-deep chain |
-| May 2026 | Background agents count updated to ×6; Model routing updated; Tiered token budgets documented; Full 24-tool MCP schemas published; Three-Lens Scoring, Webhook Events, API Versioning sections added |
+`mcp/hormonaly-mcp-server` is an open-source [Model Context Protocol](https://modelcontextprotocol.io) server that exposes Helix and the protocol, compound and evidence catalog as 17 tools to any MCP-compatible client or agent framework. Run it locally (stdio) or self-host its HTTP transport; it authenticates with your partner API key only.
 
-## Hormonaly-1 LLM
-
-> **Live · June 2026 · NVIDIA Innovation Lab Grant · NIM Stack · H100 · Nemotron 49B · Arabic & English**
-
-Hormonaly-1 is Hormonaly's proprietary clinical large language model — engineered specifically for peptide, hormone, and metabolic medicine. It is fully trained, merged, and deployed on Hormonaly's own NVIDIA H100 infrastructure via the NVIDIA NIM inference stack, with zero dependency on third-party AI APIs at inference time.
-
-### Overview
-
-| Property | Value |
-|---|---|
-| Model name | Hormonaly-1 |
-| Base model | nvidia/llama-3.3-nemotron-super-49b-v1 (Nemotron Super 49B) |
-| Training method | Supervised Fine-Tuning (SFT) with LoRA — clinical platform interactions, quality-filtered |
-| Domain | Peptide, hormone, and metabolic medicine |
-| Languages | Arabic (عربي) + English — natively bilingual |
-| Context window | 131,072 tokens |
-| Throughput | ~65 tokens/second |
-| Inference stack | NVIDIA NIM (self-hosted) |
-| Hardware | 8× NVIDIA H100 SXM GPUs |
-| Status | Live — June 2026 |
-| Backing | NVIDIA Inception member + NVIDIA Innovation Lab grant recipient |
-
-### Capabilities
-
-**Clinical Reasoning at Scale** — Trained directly on real clinical platform interactions via SFT with LoRA. Understands clinical nuance, contraindications, and dosing context across 594+ protocols and 10,000+ indexed studies.
-
-**Bilingual: Arabic & English** — The first clinical LLM optimized for both MENA and English-speaking healthcare markets simultaneously. Both languages are first-class citizens in training data and inference.
-
-**NVIDIA NIM Stack** — Built on the NVIDIA NIM inference stack with Nemotron Super 49B deployed on 8×H100 SXM GPUs. 131k token context window at 65 tok/s for real-time clinical workflows.
-
-**Evidence-Graded Safety** — Every response inherits the Helix evidence-grading pipeline: GRADE-style scoring (A–D), PMID-verified citations, and NeMo safety guardrails. Hormonaly-1 does not hallucinate citations — unverified PMIDs are dropped before delivery.
-
-**Zero Third-Party Dependency at Inference** — Real platform interactions are continuously logged and quality-filtered via the Data Flywheel pipeline, reducing dependence on third-party LLM APIs over time.
-
-### Data Flywheel & Training Pipeline
-
-Hormonaly-1 is produced by the Data Flywheel pipeline — a continuous improvement loop running on the same H100 infrastructure:
-
-1. **Production interactions** from the Helix API and MCP server are logged and quality-filtered (citation faithfulness, clinical coherence, safety flag review).
-2. **NeMo SFT fine-tuning** is run on H100 GPUs 4–7 (LoRA, base: nvidia/llama-3.3-nemotron-super-49b-v1).
-3. **Merged model checkpoints** are validated against internal clinical benchmarks before promotion to inference.
-4. **NVIDIA NIM** serves the merged model on GPUs 0–3 for production inference.
-
-This pipeline is funded in part by the NVIDIA Innovation Lab grant and supported by NVIDIA Inception membership.
-
-### API Integration
-
-Hormonaly-1 is served through the same Helix API endpoints — no schema changes required for integrators. When Hormonaly-1 is active in the routing chain, responses carry an additional `model` field in the metadata:
-
-```json
-{
-  "type": "metadata",
-  "evidence_grade": "B",
-  "confidence": 78,
-  "verdict": "CONSIDER",
-  "citations": 7,
-  "model": "hormonaly-1",
-  "inference_provider": "nvidia-nim-self-hosted"
-}
+```bash
+git clone https://github.com/Hormonaly-ai/hormonaly-public.git
+cd hormonaly-public/mcp/hormonaly-mcp-server
+npm install && npm run build
+HORMONALY_API_KEY=hk_live_... node dist/index.js        # stdio
+HTTP_PORT=3100 node dist/index.js                        # Streamable HTTP at /mcp (callers send x-api-key)
 ```
 
-The `inference_provider: "nvidia-nim-self-hosted"` field distinguishes Hormonaly-1 responses from third-party model responses.
+A hosted remote MCP endpoint is **not currently available** to partners; run the server yourself. Setup, client configuration and the full tool list: [`mcp/README.md`](mcp/README.md).
 
-### Licensing
+## Data handling
 
-Hormonaly-1 is available for enterprise licensing for white-label or embedded clinical AI deployments. Licensing tiers cover:
+- Standard plans need no protected health information: don't send patient identifiers. PHI is supported only on enterprise deployments covered by a BAA. See the [Trust Center](https://hormonaly.ai/trust).
+- API keys are stored hashed; traffic is encrypted in transit.
+- Conversation threads are stored encrypted, scoped to your organization and key, for 24 hours after the last turn; async job results and their inputs for 24 hours.
 
-- **API access** — Hormonaly-1 via the Helix API with full evidence pipeline
-- **Embedded deployment** — Self-hosted Hormonaly-1 within a partner's own NVIDIA infrastructure
-- **White-label** — Hormonaly-1 branded under your clinical product
+## Versioning
 
-To request licensing:
+The current version is `/api/v1` (spec `info.version` in `X-API-Version`). `/api/v2` holds envelope-normalised catalog and tool endpoints. Breaking changes ship as a new version; additive fields and events can appear at any time, so ignore fields and SSE events you don't recognise.
 
-- **Email:** partnerships@hormonaly.ai (subject: Hormonaly-1 Licensing Inquiry)
-- **Web:** hormonaly.ai/hormonaly-llm
-- Response within 1 business day.
+## Getting access & support
 
-### Model Card Summary
-
-| Dimension | Details |
-|---|---|
-| Intended use | Clinical decision support, protocol lookup, evidence synthesis, note generation for licensed healthcare providers |
-| Not intended for | Consumer self-diagnosis, emergency medical guidance, replacing licensed clinical judgment |
-| Training data | Quality-filtered clinical platform interactions (Helix API, MCP), augmented with curated clinical literature |
-| Safety measures | NVIDIA NeMo guardrails (PII redaction, dosing safety scan), PEPTIDE_SAFETY_FOOTER, HELIX_REGULATORY_RULES |
-| Output disclaimer | Medical disclaimer included on every response; output augments — does not replace — licensed clinician judgment |
-| Data privacy | No PHI stored; session-scoped; training data de-identified and quality-reviewed |
-
-## About Hormonaly
-
-Hormonaly was founded by Fady Hannah-Shmouni, MD FRCPC — board-certified endocrinologist and geneticist, NIH-trained, Professor at UBC, with 100+ peer-reviewed publications (h-index 27) and two international clinical guidelines co-authored.
-
-**Leadership:** Fady Hannah-Shmouni, MD FRCPC (CEO/CBO/Founder) · Omar Saleem, MD (Director, AI Academy) · Matt D. Kramer (Healthcare Technology Strategist)
-
-**Advisory Board:** Ali Mostashari, PhD (LifeNome) · Constantine Stratakis, MD (ASTREA) · Cory S. Goldberg, MD · John Kozman (Supernatural) · Dominik Thor, MSc (GCLS) · Labib Ghulmiyyah, MD · Zahraa Abdul Sater, MBBS
-
-**Backed by:** Hormonaly is a portfolio company of KBW Ventures, the global investment firm founded by Prince Khaled bin Alwaleed bin Talal. Hormonaly is also an NVIDIA Inception member and a recipient of an NVIDIA Innovation Lab grant — accelerated compute and engineering support to build clinical-grade, domain-specific AI models for peptide and hormone medicine. In production: a self-hosted 8×H100 SXM node runs three NVIDIA NIM microservices — nvidia/llama-3.3-nemotron-super-49b-v1 (LLM inference for citation grounding and the Ask Hormonaly copilot), nvidia/llama-3.1-nemotron-nano-8b-v1 (NeMo guardrails: PII redaction + dosing safety), and a Rerank NIM — plus the **Hormonaly-1 Data Flywheel pipeline** that fine-tunes Hormonaly-1 using NeMo SFT on H100 GPUs 4–7 (base: nvidia/llama-3.3-nemotron-super-49b-v1, LoRA fine-tuning on high-quality production interactions), progressively reducing dependence on third-party APIs over time.
-
-**Design partner clinics & partners (21):** FORM Face + Body, REBORNE Longevity, Healthspan Digital, PearlMD, Toronto Functional Medicine Centre, A-Life, Astrea Health, Valeo Health, Celia Holdings, Celia Rx, Pillvery, and others.
-
-**Educational partners:** DrVibe.ai (1,000+ clinicians trained across 5 countries) · GCLS.ai (Geneva College of Longevity Science).
-
-**Hormonaly Library (hormonaly.com):** Evidence-based hormone-health books and downloadable PDF guides authored by Fady Hannah-Shmouni, MD FRCPC — including The Peptide Pocket Guide, Peptides Simplified, BPC-157: Evidence Simplified, Peptides, Hormones & Longevity, and Aesthetic & Regenerative Endocrinology (with Arabic editions and free samples).
-
-**Anabol.ai (anabol.ai):** A free, consumer-facing harm-reduction and education platform powered by Hormonaly. AI-powered, evidence-graded research across steroids, peptides, SARMs, and regenerative compounds. Educational resource only — not medical advice.
-
-**Enterprise — TelehealthOS & Canvas Medical:** For enterprise care teams, Hormonaly offers TelehealthOS — a custom, AI-native infrastructure for launching and scaling peptide, hormone, skincare, and longevity telehealth operations. Through a partnership with Canvas Medical, enterprise customers get HIPAA, SOC 2, and HITRUST certified clinical infrastructure: EPCS-ready certified e-prescribing, an integrated EHR/EMR, and compounding fulfillment through 503A and 503B FDA-registered, cGMP pharmacies. Contact info@hormonaly.ai or see hormonaly.ai/telehealth-os.
+- **Request API access or book a call:** [hormonaly.ai/contact](https://hormonaly.ai/contact) · info@hormonaly.ai
+- **API docs:** [hormonaly.ai/api-docs](https://hormonaly.ai/api-docs) · **Pricing:** [hormonaly.ai/pricing](https://hormonaly.ai/pricing) · **Trust Center:** [hormonaly.ai/trust](https://hormonaly.ai/trust) · **Clinical manual:** [hormonaly.ai/manual](https://hormonaly.ai/manual)
+- **Partner Portal:** [hormonaly.ai/partner/login](https://hormonaly.ai/partner/login)
+- **Security disclosures:** fady@hormonaly.ai, or GitHub private vulnerability reporting on this repository.
 
 ---
 
-Hormonaly is an educational and clinical decision-support platform. All AI output is intended to augment — not replace — the clinical judgment of a licensed healthcare professional. A medical disclaimer is included on every response. For security disclosures, email fady@hormonaly.ai or use GitHub private vulnerability reporting.
+Hormonaly is an educational and clinical decision-support platform, not a medical device. All output is intended to augment — not replace — the judgment of a licensed healthcare professional.
 
-This repository contains no proprietary source code. © Hormonaly — All rights reserved.
+This repository contains no proprietary platform code. The MCP server in `mcp/` is MIT-licensed (see its `package.json`). © Hormonaly — all rights reserved for everything else.
