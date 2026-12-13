@@ -239,11 +239,11 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: "evidence_grade",
-    description: "Fetch the stored evidence grade (A/B/C/D), study type, PMID and summary for a set of evidence record IDs (POST /api/evidence/batch). Requires a Helix API key.",
+    description: "Fetch the stored evidence strength (strong / moderate / emerging / weak / preliminary / preclinical), study design, journal, year, PMID and findings for a set of evidence record IDs (POST /api/evidence/batch). Requires a Helix API key.",
     inputSchema: {
       type: "object" as const,
       properties: {
-        ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 20, description: "Evidence record IDs to GRADE-score" },
+        ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 20, description: "Evidence record IDs (e.g. 'ev-hcg-007')" },
         api_key: { type: "string", description: "Helix API key (overrides HORMONALY_API_KEY env var)" },
       },
       required: ["ids"],
@@ -258,6 +258,7 @@ export const TOOL_DEFINITIONS = [
       properties: {
         query: { type: "string", description: "Compound name or partial name to search for" },
         category: { type: "string", description: "Filter by compound category" },
+        limit: { type: "number", default: 20, description: "Maximum number of results (max 100)" },
       },
       required: ["query"],
     },
@@ -273,7 +274,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: "compound_get_dosing",
-    description: "Get dosing tables, administration routes and cycle guidance for a compound from its protocol record (GET /api/protocols/{slug}). No authentication required.",
+    description: "Get administration routes, cycle guidance and, where the public protocol record includes it, the dosing table for a compound (GET /api/protocols/{slug}). When dosing is not public the result says dosing_available: false; use helix_query for cited dosing. No authentication required.",
     inputSchema: {
       type: "object" as const,
       properties: { slug: { type: "string", description: "Compound slug (e.g. 'testosterone-cypionate', 'bpc-157')" } },
@@ -419,23 +420,31 @@ export async function handleTool(
         const records: any[] = Array.isArray(result) ? result : ((result as any)?.evidence ?? []);
         return ok({
           count: records.length,
-          evidence: records.map((e) => ({
-            id: e.id,
-            title: e.title ?? e.name ?? null,
-            pmid: e.pmid ?? e.pubmedId ?? null,
-            study_type: e.studyType ?? e.study_type ?? null,
-            grade: e.gradeRating ?? e.grade ?? null,
-            confidence: e.confidenceLevel ?? e.confidence ?? null,
-            summary: e.summary ?? e.clinicalRelevance ?? null,
-          })),
+          evidence: records.map((e) => {
+            const prov = (e.provenance && typeof e.provenance === "object") ? e.provenance : {};
+            return {
+              id: e.id,
+              title: e.title ?? null,
+              journal: e.journal ?? null,
+              year: e.year ?? null,
+              pmid: e.pmid ?? pmidFrom(e.url) ?? pmidFrom(e.findings) ?? null,
+              url: e.url ?? null,
+              strength: e.strength ?? null,
+              study_design: prov.studyDesign ?? null,
+              sample_size: prov.sampleSize ?? null,
+              findings: e.findings ?? null,
+            };
+          }),
         });
       }
       // ── Compound ────────────────────────────────────────────────────────────────────────────────────────────────
       case "compound_search": {
         const params = new URLSearchParams({ search: String(args["query"]) });
         if (args["category"]) params.set("category", String(args["category"]));
-        const result = await client.get(`/api/compounds?${params}`, "public");
-        return ok(result);
+        const result = await client.get<unknown>(`/api/compounds?${params}`, "public");
+        const all = Array.isArray(result) ? result : [];
+        const limit = Math.max(1, Math.min(Number(args["limit"] ?? 20) || 20, 100));
+        return ok({ total: all.length, returned: Math.min(all.length, limit), compounds: all.slice(0, limit) });
       }
       case "compound_get_interactions": {
         const result = await client.get(`/api/interactions/for/${encodeURIComponent(String(args["slug"]))}`, "public");
@@ -445,6 +454,8 @@ export async function handleTool(
         // Dosing lives on the protocol record.
         const protocol = await client.get<any>(`/api/protocols/${encodeURIComponent(String(args["slug"]))}`, "public");
         if (!protocol) return err(`No protocol found for compound: ${args["slug"]}`);
+        const gated: string[] = Array.isArray(protocol.gatedSections) ? protocol.gatedSections : [];
+        const dosingGated = protocol.depthGated === true && gated.includes("dosing");
         return ok({
           compound: protocol.title ?? protocol.name ?? args["slug"],
           slug: protocol.slug ?? args["slug"],
@@ -454,6 +465,12 @@ export async function handleTool(
           administration_routes: protocol.administrationRoutes ?? null,
           cycle_guidance: protocol.cycleGuidance ?? null,
           fda_status: protocol.fdaStatus ?? null,
+          ...(dosingGated
+            ? {
+                dosing_available: false,
+                note: "Dosing is not included in the public protocol record. Ask helix_query (with a partner API key) for cited, evidence-graded dosing guidance.",
+              }
+            : { dosing_available: true }),
         });
       }
       default:
@@ -470,4 +487,11 @@ export async function handleTool(
 function withApiKey(base: HoromnalyClient, apiKey: string | undefined): HoromnalyClient {
   if (!apiKey) return base;
   return base.with({ helixApiKey: apiKey });
+}
+
+/** PubMed ID from a pubmed.ncbi.nlm.nih.gov URL or a "PMID: 123" mention. */
+function pmidFrom(text: unknown): string | undefined {
+  if (typeof text !== "string") return undefined;
+  const m = /pubmed\.ncbi\.nlm\.nih\.gov\/(\d{4,9})/.exec(text) ?? /PMID:?\s*(\d{4,9})/i.exec(text);
+  return m?.[1];
 }
