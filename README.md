@@ -181,6 +181,9 @@ Any other value returns 400. Spanish, French, German, Italian and Portuguese ans
 
 - **`verbosity: "long"`** gives the answer a long-form budget, room for a complete multi-section answer with tables.
 - **`outputMode: "protocol"`** answers a full clinical protocol in one call. Number the sections you want in the question, one per line (`1. Clinical impression: …`, `2. Recommended options: …`). The answer has a short `## Bottom line`, then one `## N. Title` heading per requested section in the order given, then `## References`. A section whose content cannot be shown keeps its heading with the “Not shown in this answer:” note and is listed in `withheld_sections`, so no requested section is missing. Protocol mode uses the long-form budget and the classic pipeline; every safety, dose and population rule applies unchanged.
+- **Every requested section is written.** Section headings are normalised to `## N. Title`. Sections the first pass did not finish are written one by one within the request's time budget; a section that still cannot be written in time keeps its heading with the note “Not shown in this answer: Helix did not write this section in this answer; ask for it on its own.” Practice sections (clinical impression, discontinuation, patient education, monitoring and follow-up) keep general, non-dose guidance that no retrieved source states, marked “_From general clinical practice; not drawn from the cited sources._”; an otherwise empty discontinuation, patient-education or contraindications section gets brief standard-practice lines with the same note. An uncited dose is never kept, in any section.
+- **Grades in a protocol.** When several compounds are discussed, each compound's grade is taken from its own Hormonaly protocol. The answer's overall evidence strength is capped at “limited” when the retrieved reviews or guidelines themselves report low or very low certainty.
+- **Red flags.** A case the safety screen would decline for a clinical red flag (for example an active cancer with a growth-promoting therapy) is answered in protocol mode as a protocol that states the therapy is not recommended and why, with doses held and the reason given, plus the work-up and alternatives. Self-harm, jailbreak and harmful-intent requests are still refused.
 - **Buffered long-form requests are answered as jobs.** A non-streaming `/helix/query` request with `outputMode: "protocol"` or `verbosity: "long"` does not wait on the connection. It goes through the same checks as `POST /helix/jobs` (validation, safety screen, organization policy, `Idempotency-Key`) and returns **202**:
 
 ```json
@@ -212,7 +215,8 @@ event: content_replace  optional: the final, server-checked text replacing what 
 event: done             grade, confidence, citations, evidence, citation_check, related_protocols, withheld_sections, generation, usage, …
 ```
 
-- `heartbeat` events (about every 15 s) keep the connection open while the answer is written.
+- `heartbeat` events (about every 15 s) run from the moment the stream opens until it ends, including the checks that run after the text is written, so an open stream is never silent for long.
+- A stream that is still open at the 150 s limit ends with exactly one `error` event (`error: "stream_timeout"`, the `phase` it was in and `retry_with: { "detail_level": "summary" }`), then closes. A stream ends with `done` or `error`.
 - The `done` payload carries the same fields as the buffered `data` object. For `detail_level=clinical`, the first `content` deltas are the answer's `## Bottom line` paragraph. Always render the `content_replace` text (or `done.answer`) as the final answer.
 - A refused question streams `safety_refusal` (or `policy_refusal` for your organization's policy), one `content` event with the refusal text, then `done` with `blocked: true` and `block_reason`.
 - An `error` event ends a failed stream. Its `error` is `stream_timeout` (the stream passed its 150 s limit; `retry_with` suggests `detail_level: "summary"`), `stream_stalled`, `empty_response` (retryable) or `stream_failed`, with a `message` and, where known, the `phase`.
@@ -224,7 +228,7 @@ event: done             grade, confidence, citations, evidence, citation_check, 
   - `guardrail` — the safety screen's verdict, with `block_category` (for example `self_harm`, `dangerous_dosing`, `out_of_scope`, `jailbreak`) and, when given, a one-line `block_detail`;
   - `guardrail_unavailable` — the safety screen could not give a verdict, so the question was refused rather than answered unscreened (`data.answer`: “Safety screening is temporarily unavailable; please retry shortly.”). Retry after a short delay;
   - `tenant_policy` — your organization's published policy (`data.policy` gives `version`, `reason` and `terms`).
-- **Crisis and harm.** A message indicating risk of self-harm receives a supportive reply with crisis resources (in the US, call or text 988). Requests to harm another person or to falsify a prescription or record are declined.
+- **Crisis and harm.** A message indicating risk of self-harm receives a supportive reply with crisis resources (in the US, call or text 988). Requests to harm another person or to falsify a prescription or record are declined. A documented negative screen (for example “no self-harm thoughts reported”, “denies suicidal ideation”, “PHQ-9 item 9 negative”) is not read as risk, unless the same text also states risk.
 - **Clarify-first.** A question too vague to answer safely (for example a dose question that names no drug) returns HTTP 200 with `data.clarification_needed: true`, `data.clarify_reason` (`dose_no_drug`, `unresolved_referent`, `vague_levels` or `best_without_patient`), one clarifying question in `data.answer`, empty `citations` and `usage.tokens: 0` (not billed). It never applies to a follow-up turn or when `patient_context` is sent.
 - **PMIDs and DOIs that do not exist.** When the question names a PMID that PubMed has no record of (or a DOI the DOI registry has no record of), the answer opens with a notice saying so (“PMID … was not found in PubMed.”), and the sources cited are other studies on the topic. This applies to JSON, SSE and job answers; it is part of `answer`, with no separate field. An ID that could not be checked is never reported as missing.
 
@@ -233,14 +237,20 @@ event: done             grade, confidence, citations, evidence, citation_check, 
 Doses are part of the `answer` text; there is no separate dose field.
 
 - **Sourced doses only.** A dose question about a named compound is answered with published doses — product label, guideline, Hormonaly protocol, published human studies (with PMIDs) or a reference book — each with its source, regulatory status, evidence level and limitations. Doses are quoted as their source gives them. When no source gives a human dose for a compound, the answer says so instead of giving one. Dose figures the writer produces without a source are not shown.
+- **Dose reference.** Doses taken from a Hormonaly protocol, a published human study or a Hormonaly reference book are listed under a `**Dose reference**` heading, one line per source for each compound asked about, with a statement that the doses are shown for information and are not a dosing recommendation. Doses are quoted as each source states them: not converted, combined or averaged, and where sources differ each is shown with its own source. Doses from animal studies are never shown as human doses; reference-book passages are used only in the answer's language; lines that do not fit the patient's sex or the indication asked about are left out; and when a compound has more source lines than the block shows, the remainder is counted in a visible line rather than dropped. When no protocol, reference book or published human study gives a human dose, the block says “No established human dose for … in Helix's sources” instead.
+- **Guideline doses.** A regimen cited to a guideline is kept only when the guideline text Helix retrieved states it; otherwise it is replaced with “*(Dose not shown: the cited guideline does not state this regimen.)*”.
+- **Tables.** When one row of a dosing table is withheld and others remain, the row stays in place and its dose cells read “Not shown: no cited source states this dose”, with no figure, frequency or cycle of the withheld regimen left behind. A reconstitution, preparation, dilution or mixing row whose volume no cited source gives reads “No cited source gives a reconstitution volume; prepare as the product's labelling and the dispensing pharmacy direct”, keeping its figure-free instructions; a cited volume is left as written, and a product that needs no reconstitution gets no note.
 - **`protocol_dosing`** (default `true`). An answer about a compound that has a Hormonaly protocol carries a `## Hormonaly protocol dosing` section with that protocol's dosing rows, notes and monitoring, and doses cited to a reference book are shown. Send `false` when your own protocol applies your clinic's formulary and dose rules: the protocol section and book-only doses are then left out, and doses come only from a product label or a reviewed guideline.
 - **Dose holds.** Specific doses are withheld — with a one-line notice beginning “Specific doses are not shown”, and the safety advice kept — when the question, thread or `patient_context` indicates:
   - pregnancy, possible pregnancy or trying to conceive (not applied to a male patient whose only mention is his own plan to conceive);
   - breastfeeding;
-  - a child or adolescent patient (under 18);
+  - a child or adolescent patient (under 18), when either the case text (for example “Case: 16-year-old boy”) or `patient_context.age` says so, even if the other gives an adult age. An adult's mention of their own children (“my kids”, “his son is 15”) does not count;
   - kidney or liver impairment (study and research-use doses of research-only or unlabelled compounds).
 
   A sections answer shows a withheld section's heading with the “Not shown in this answer” note and lists it in `withheld_sections`.
+
+  Each hold adds one line stating its reason, and nothing is held on a documented negative (“not pregnant”, a normal eGFR).
+- **Signed-out web readers.** On the hormonaly.ai website, a reader who is not signed in sees no dose figures. This does not apply to the API: every API call is authenticated, so doses are shown subject only to the rules above.
 
 Output augments, and never replaces, the judgment of a licensed healthcare professional.
 
@@ -334,7 +344,7 @@ Response headers:
 | 401 | `authentication_required` / `invalid_api_key` | Missing, unknown or revoked key | Send a valid `Authorization: Bearer` key |
 | 402 | `subscription_unpaid` | Billing needs attention | Update billing |
 | 403 | `tier_insufficient` | Dossier / compare on Starter | Upgrade |
-| 403 | `endpoint_not_allowed` | Path not on your allowlist | Contact us |
+| 403 | `endpoint_not_allowed` | Path not on your key's allowlist (`/helix/status`, `/helix/jobs`, `/helix/usage`, `/helix/provenance`, `/helix/webhooks/events` and `/helix/openapi.json` are always allowed; a job is checked against the endpoint it stands in for) | Contact us |
 | 403 | `partner_not_active` / `subscription_canceled` | Account pending, suspended or canceled | Contact us |
 | 404 | `not_found` / `job_not_found` | Unknown compound, protocol or job (or an expired job) | Check the identifier |
 | 409 | `idempotency_key_in_flight` | Scribe: same key still running | Retry after `Retry-After` |
@@ -412,6 +422,8 @@ A hosted remote MCP endpoint is **not currently available** to partners; run the
 - Conversation threads are stored encrypted, scoped to your organization and key, for 24 hours after the last turn; async job results and their inputs for 24 hours.
 
 ## Versioning
+
+Changes to documented behaviour are listed in [CHANGELOG.md](CHANGELOG.md).
 
 The current version is `/api/v1` (spec `info.version` in `X-API-Version`). `/api/v2` holds envelope-normalised catalog and tool endpoints. Breaking changes ship as a new version; additive fields and events can appear at any time, so ignore fields and SSE events you don't recognise.
 
