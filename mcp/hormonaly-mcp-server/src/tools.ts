@@ -58,6 +58,21 @@ export const TOOL_DEFINITIONS = [
           default: false,
           description: "Include Three-Lens analysis (longevity / health-disease / performance scoring)",
         },
+        conversation_id: {
+          type: "string",
+          pattern: "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+          description: "Optional thread id. Reuse it on follow-up questions (\"What would you use instead?\") so Helix answers in the context of the earlier turns kept by the server for this API key (24 hours after the last turn, up to 20 turns).",
+        },
+        history: {
+          type: "array",
+          maxItems: 20,
+          description: "Optional earlier turns, oldest first ({ role: user|assistant, content }). Takes precedence over conversation_id.",
+          items: {
+            type: "object",
+            properties: { role: { type: "string", enum: ["user", "assistant"] }, content: { type: "string", maxLength: 8000 } },
+            required: ["role", "content"],
+          },
+        },
         api_key: {
           type: "string",
           description: "Helix API key (overrides HORMONALY_API_KEY env var)",
@@ -69,7 +84,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: "helix_compare",
     description:
-      "Compare 2–3 compounds head-to-head using the Helix AI engine. Returns a structured comparison with key differences, best-for use cases, and a recommendation. Requires Advanced or Enterprise tier Helix API key — Starter keys are blocked with 403 TIER_REQUIRED.",
+      "Compare 2–3 compounds head-to-head using the Helix AI engine. Returns a structured comparison with key differences, best-for use cases, and a recommendation. Requires an Advanced or Enterprise plan key — Starter keys get 403 tier_insufficient.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -94,7 +109,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: "helix_protocol",
     description:
-      "Retrieve all protocols for a specific compound from the Helix API. Returns titles, evidence grades, FDA status, and summaries. Requires a Helix API key.",
+      "Retrieve all protocols for a specific compound from the Helix API. Returns titles, evidence grades, regulatory status, and summaries. Requires a Helix API key.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -108,7 +123,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: "helix_dossier_start",
     description:
-      "Start generating a full evidence dossier for a compound (async job). Returns a job_id to poll with helix_dossier_status. Requires Advanced or Enterprise tier — Starter keys are blocked with 403 TIER_REQUIRED.",
+      "Start generating a full evidence dossier for a compound (async job). Returns a job_id to poll with helix_dossier_status. Requires an Advanced or Enterprise plan key — Starter keys get 403 tier_insufficient.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -249,7 +264,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: "compound_get_interactions",
-    description: "Get all known interactions for a specific compound.",
+    description: "Get all known interactions for a specific compound (GET /api/interactions/for/{slug}). No authentication required.",
     inputSchema: {
       type: "object" as const,
       properties: { slug: { type: "string", description: "Compound slug (e.g. 'semaglutide', 'bpc-157')" } },
@@ -285,6 +300,8 @@ export async function handleTool(
           detail_level: args["detail_level"] ?? "clinical",
           include_citations: args["include_citations"] ?? true,
           include_three_lens: args["include_three_lens"] ?? false,
+          ...(typeof args["conversation_id"] === "string" ? { conversation_id: args["conversation_id"] } : {}),
+          ...(Array.isArray(args["history"]) ? { history: args["history"] } : {}),
         }, "helix");
         return ok(result);
       }

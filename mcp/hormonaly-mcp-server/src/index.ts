@@ -2,13 +2,13 @@
 /**
  * Hormonaly.ai MCP Server
  *
- * Exposes the Hormonaly.ai evidence platform as MCP tools for Claude Desktop
- * and other MCP-compatible AI agents.
+ * Exposes the Hormonaly.ai evidence platform as MCP tools for any
+ * MCP-compatible client or agent framework.
  *
  * Transports:
- *   stdio            — for Claude Desktop (default when no HTTP_PORT env var).
+ *   stdio            — for desktop MCP clients (default when no HTTP_PORT env var).
  *                      The partner API key comes from HORMONALY_API_KEY.
- *   Streamable HTTP  — POST /mcp  (MCP spec 2025-12-11, used by Claude.ai)
+ *   Streamable HTTP  — POST /mcp
  *   SSE (legacy)     — GET /sse + POST /messages  (kept for backwards compat)
  *
  * Remote transports authenticate every request with the caller's own partner
@@ -32,7 +32,7 @@ import { loadConfig, HoromnalyClient } from "./client.js";
 import { TOOL_DEFINITIONS, handleTool } from "./tools.js";
 import { extractPartnerKey, isRemoteTool, keyFingerprint, limiterFromEnv } from "./auth.js";
 
-const SERVER_VERSION = "1.1.0";
+const SERVER_VERSION = "1.2.0";
 
 // ─── MCP Server factory ───────────────────────────────────────────────────────
 
@@ -71,7 +71,7 @@ function createServer(client: HoromnalyClient, opts: ServerOptions): Server {
   return server;
 }
 
-// ─── stdio transport (Claude Desktop) ─────────────────────────────────────────
+// ─── stdio transport (desktop MCP clients) ─────────────────────────────────────────
 
 async function runStdio(): Promise<void> {
   const client = new HoromnalyClient(loadConfig());
@@ -81,7 +81,7 @@ async function runStdio(): Promise<void> {
   process.stderr.write("[Hormonaly.ai MCP] Running on stdio transport\n");
 }
 
-// ─── HTTP transports (remote agents / Claude.ai) ──────────────────────────────
+// ─── HTTP transports (remote agents) ──────────────────────────────
 
 /** Request augmented by the auth middleware. */
 interface AuthedRequest extends Request {
@@ -148,7 +148,6 @@ async function runHttp(port: number): Promise<void> {
   };
 
   // ── Streamable HTTP — POST /mcp ─────────────────────────────────────────────
-  // MCP spec 2025-12-11. Used by Claude.ai connector directory.
   // Stateless mode: fresh Server + transport per request, bound to the caller's key.
   app.post("/mcp", requirePartnerKey, async (req: AuthedRequest, res) => {
     try {
