@@ -4,7 +4,39 @@ Model Context Protocol (MCP) server for the Hormonaly evidence platform. Exposes
 
 The server authenticates with a **partner API key only**. It has no session-cookie or admin mode.
 
-A hosted remote endpoint is **not currently available** to partners. Run the server yourself, locally over stdio or as your own HTTP service.
+A hosted endpoint is available at **`https://mcp.hormonaly.ai/mcp`** (Streamable HTTP). You can also run the server yourself, locally over stdio or as your own HTTP service.
+
+## Hosted endpoint
+
+- URL: `https://mcp.hormonaly.ai/mcp`
+- Send your own partner key on every request, as `x-api-key: hk_live_…` (or `Authorization: Bearer hk_live_…`). Test keys (`hk_test_…`) work the same way.
+- Requests without a key get `401 authentication_required`; a key the partner API does not accept gets `401 invalid_api_key`.
+- It serves the same 17 tools as a self-hosted HTTP server, under your key's own scopes and limits.
+
+Client configuration for clients that support remote servers with headers:
+
+```json
+{
+  "mcpServers": {
+    "hormonaly": {
+      "url": "https://mcp.hormonaly.ai/mcp",
+      "headers": {
+        "x-api-key": "hk_live_YOUR_PARTNER_API_KEY"
+      }
+    }
+  }
+}
+```
+
+Quick check:
+
+```bash
+curl -s -X POST https://mcp.hormonaly.ai/mcp \
+  -H "x-api-key: $HORMONALY_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
 
 ## Installation
 
