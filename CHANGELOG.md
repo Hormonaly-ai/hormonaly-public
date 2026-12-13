@@ -32,5 +32,5 @@ API version `2.0.0` (unchanged). No breaking changes: no field was removed or ch
 
 ### Documentation
 - README rewritten against the live API: endpoints, request and response fields, jobs (including cancellation), refusals and clarify-first, idempotency, headers, error codes, webhooks and plans.
-- MCP server docs: a hosted MCP endpoint is not currently available; run the server yourself.
+- MCP server docs: the hosted endpoint `https://mcp.hormonaly.ai/mcp` is documented (valid partner key required, every key checked against the partner API, `401` for a missing, made-up or revoked key, 17 tools, Helix and agentic tools counted under the caller's own key). This replaces the earlier note that no hosted endpoint was available. The npm package `@hormonaly/mcp-server` 1.0.2 and earlier is marked outdated and unsupported in the docs.
 - The MCP server in `mcp/` is MIT licensed; its license text is in [`mcp/hormonaly-mcp-server/LICENSE`](mcp/hormonaly-mcp-server/LICENSE).

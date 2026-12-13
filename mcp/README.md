@@ -10,8 +10,12 @@ A hosted endpoint is available at **`https://mcp.hormonaly.ai/mcp`** (Streamable
 
 - URL: `https://mcp.hormonaly.ai/mcp`
 - Send your own partner key on every request, as `x-api-key: hk_live_…` (or `Authorization: Bearer hk_live_…`). Test keys (`hk_test_…`) work the same way.
-- Requests without a key get `401 authentication_required`; a key the partner API does not accept gets `401 invalid_api_key`.
+- A valid, active Hormonaly partner key is required. Every key is checked against the partner API (`GET /api/v1/helix/status`) before any tool is listed or called, and an accepted key is re-checked at least every 5 minutes per server instance.
+- Requests without a key get `401 authentication_required`; a made-up, revoked or otherwise unaccepted key gets `401 invalid_api_key` (or the API's own `402`/`403`).
 - It serves the same 17 tools as a self-hosted HTTP server, under your key's own scopes and limits.
+- **Whose key is used:** the Helix and agentic tools (`helix_*`, `run_clinical_workflow`, `helix_deep_analysis`) call `/api/v1/helix/*` with the key you sent (or with the `api_key` argument, if you pass one for that call), so they are authenticated, rate-limited and counted under that key exactly as if you had called the API yourself. The hosted server never falls back to a key of its own. The catalog tools read public catalog endpoints; `evidence_grade` sends your key, the others send none.
+
+The npm package `@hormonaly/mcp-server` (1.0.2 and earlier) is outdated and unsupported: its HTTP mode does not require a valid partner key. Do not install it; use the hosted endpoint or build from this repository.
 
 Client configuration for clients that support remote servers with headers:
 

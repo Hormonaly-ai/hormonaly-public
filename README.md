@@ -413,7 +413,11 @@ HORMONALY_API_KEY=hk_live_... node dist/index.js        # stdio
 HTTP_PORT=3100 node dist/index.js                        # Streamable HTTP at /mcp (callers send x-api-key)
 ```
 
-A hosted remote MCP endpoint is **not currently available** to partners; run the server yourself. Setup, client configuration and the full tool list: [`mcp/README.md`](mcp/README.md).
+A hosted endpoint is live at **`https://mcp.hormonaly.ai/mcp`** (Streamable HTTP; SSE at `/sse` for legacy clients). Every request needs a valid, active partner API key, sent as `x-api-key: hk_…` or `Authorization: Bearer hk_…`. Every key is checked against the partner API, and no key, a made-up key or a revoked key gets `401`. The hosted server lists the same 17 tools, and its Helix and agentic tools call the API with the caller's own key, so they count under that key exactly as direct API calls do; it never uses a key of its own.
+
+Setup, client configuration and the full tool list: [`mcp/README.md`](mcp/README.md).
+
+The npm package `@hormonaly/mcp-server` (1.0.2 and earlier) is outdated and unsupported: its HTTP mode does not require a valid partner key. Do not install it; use the hosted endpoint or build from this repository.
 
 ## Data handling
 
