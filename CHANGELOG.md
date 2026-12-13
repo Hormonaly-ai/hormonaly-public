@@ -26,3 +26,4 @@ API version `2.0.0` (unchanged). No breaking changes: no field was removed or ch
 ### Documentation
 - README rewritten against the live API: endpoints, request and response fields, jobs (including cancellation), refusals and clarify-first, idempotency, headers, error codes, webhooks and plans.
 - MCP server docs: a hosted MCP endpoint is not currently available; run the server yourself.
+- The MCP server in `mcp/` is MIT licensed; its license text is in [`mcp/hormonaly-mcp-server/LICENSE`](mcp/hormonaly-mcp-server/LICENSE).
