@@ -52,7 +52,7 @@ Every authenticated tool uses a Hormonaly partner API key.
   ```
 
   Any `helix_*` tool, `run_clinical_workflow` and `evidence_grade` also accept an `api_key` argument that overrides the environment key for that call.
-- **HTTP / SSE (self-hosted):** every request must carry the caller's own key, as `x-api-key: hk_…` or `Authorization: Bearer hk_…`. Requests without a key get `401 authentication_required`; a malformed key gets `401 invalid_api_key`. A key in the server's environment is **never** used by the HTTP transports.
+- **HTTP / SSE (self-hosted):** every request must carry the caller's own key, as `x-api-key: hk_…` or `Authorization: Bearer hk_…`. Requests without a key get `401 authentication_required`; a malformed key gets `401 invalid_api_key`. A well-formed key is then checked with the partner API (`GET /api/v1/helix/status`) before any MCP request is served: a key the API does not accept gets `401 invalid_api_key` (or the API's own `402`/`403`), and if the API cannot be reached the request gets `503 auth_unavailable`. Each verdict is cached per instance (accepted keys for 5 minutes, refused keys for 60 seconds). A key in the server's environment is **never** used by the HTTP transports.
 - Never paste a key into a shared config file or a public repository. Revoke it in the Partner Portal if it leaks.
 
 Tools marked **None** below call public catalog endpoints and need no key over stdio. Over HTTP/SSE the transport itself still requires a key.
@@ -100,10 +100,10 @@ Each key is limited per MCP instance (`MCP_RATE_LIMIT_PER_MINUTE`, default 120);
 | `protocol_get_interactions` | None | `GET /api/interactions/for/{slug}` per compound | Known interactions recorded for each compound in a set, combined |
 | `evidence_search` | None | `GET /api/pubmed/search` | Search PubMed for a compound or condition |
 | `evidence_get` | None | `GET /api/evidence/{id}` | Evidence record by ID |
-| `evidence_grade` | API key | `POST /api/evidence/batch` | Stored evidence grade (A–D), study type, PMID and summary for up to 20 evidence record IDs |
-| `compound_search` | None | `GET /api/compounds` | Search the compound database |
+| `evidence_grade` | API key | `POST /api/evidence/batch` | Stored evidence strength (strong / moderate / emerging / weak / preliminary / preclinical), study design, journal, year, PMID and findings for up to 20 evidence record IDs |
+| `compound_search` | None | `GET /api/compounds` | Search the compound database; returns `total` and the first `limit` matches (default 20, max 100) |
 | `compound_get_interactions` | None | `GET /api/interactions/for/{slug}` | Known interactions for one compound |
-| `compound_get_dosing` | None | `GET /api/protocols/{slug}` | Dosing table, notes, routes and cycle guidance from the compound's protocol record |
+| `compound_get_dosing` | None | `GET /api/protocols/{slug}` | Routes, cycle guidance and FDA status from the compound's protocol record, plus the dosing table where the public record includes it. When it does not, the result says `dosing_available: false`; use `helix_query` for cited dosing |
 
 Notes:
 

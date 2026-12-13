@@ -30,9 +30,9 @@ import {
 import express, { type Request, type Response, type NextFunction } from "express";
 import { loadConfig, HoromnalyClient } from "./client.js";
 import { TOOL_DEFINITIONS, handleTool } from "./tools.js";
-import { extractPartnerKey, isRemoteTool, keyFingerprint, limiterFromEnv } from "./auth.js";
+import { extractPartnerKey, isRemoteTool, keyFingerprint, limiterFromEnv, KeyValidator } from "./auth.js";
 
-const SERVER_VERSION = "1.2.0";
+const SERVER_VERSION = "1.2.1";
 
 // ─── MCP Server factory ───────────────────────────────────────────────────────
 
@@ -92,6 +92,7 @@ async function runHttp(port: number): Promise<void> {
   const app = express();
   const apiUrl = loadConfig().apiUrl;
   const limiter = limiterFromEnv();
+  const validator = new KeyValidator(apiUrl);
 
   if (process.env["HORMONALY_API_KEY"]) {
     // A key in the environment of a remote deployment would let unauthenticated
@@ -123,7 +124,7 @@ async function runHttp(port: number): Promise<void> {
    * Every MCP request must present the caller's partner key. The key is bound
    * to a per-request client; nothing is read from the environment.
    */
-  const requirePartnerKey = (req: AuthedRequest, res: Response, next: NextFunction): void => {
+  const requirePartnerKey = async (req: AuthedRequest, res: Response, next: NextFunction): Promise<void> => {
     const key = extractPartnerKey(req.headers);
     if (key === undefined) {
       res.setHeader("WWW-Authenticate", 'ApiKey realm="hormonaly-mcp", header="x-api-key"');
@@ -141,6 +142,19 @@ async function runHttp(port: number): Promise<void> {
     if (!limiter.take(fp)) {
       res.setHeader("Retry-After", "60");
       res.status(429).json({ error: "rate_limit_exceeded", message: "Too many MCP requests for this key. Retry after 60 seconds." });
+      return;
+    }
+    // The key must be accepted by the partner API, not just look like a key.
+    let verdict;
+    try {
+      verdict = await validator.check(key);
+    } catch {
+      verdict = { ok: false as const, status: 503, error: "auth_unavailable", message: "Could not verify the API key with the Hormonaly API. Retry shortly." };
+    }
+    if (!verdict.ok) {
+      if (verdict.retryAfter) res.setHeader("Retry-After", verdict.retryAfter);
+      if (verdict.status === 401) res.setHeader("WWW-Authenticate", 'ApiKey realm="hormonaly-mcp", header="x-api-key"');
+      res.status(verdict.status).json({ error: verdict.error, message: verdict.message });
       return;
     }
     req.partnerClient = new HoromnalyClient({ apiUrl, helixApiKey: key });

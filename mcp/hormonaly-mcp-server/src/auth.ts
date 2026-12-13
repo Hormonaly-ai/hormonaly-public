@@ -15,6 +15,11 @@
  *     remotely. This public package ships no session-cookie or admin tools;
  *     the exclusion below is kept as a guard.
  *   - A per-key token bucket bounds request rate per instance.
+ *   - The key must also be ACCEPTED by the partner API, not just look like a
+ *     key: a well-formed but made-up `hk_test_000…` string used to pass the
+ *     format check and reach tools/list and the public-data tools. Keys are
+ *     checked against GET /api/v1/helix/status (a cheap authenticated route)
+ *     and the verdict is cached per key fingerprint. See KeyValidator.
 
  */
 import { pbkdf2Sync } from "node:crypto";
@@ -112,4 +117,132 @@ export class TokenBucket {
 export function limiterFromEnv(env: NodeJS.ProcessEnv = process.env): TokenBucket {
   const perMinute = Math.max(1, parseInt(env["MCP_RATE_LIMIT_PER_MINUTE"] ?? "120", 10) || 120);
   return new TokenBucket(perMinute, perMinute / 60_000);
+}
+
+// ─── Upstream key validation ────────────────────────────────────────────────
+
+export type KeyVerdict =
+  | { ok: true }
+  | { ok: false; status: number; error: string; message: string; retryAfter?: string };
+
+type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
+
+interface CachedVerdict {
+  verdict: KeyVerdict;
+  expiresAt: number;
+}
+
+/**
+ * Confirms a partner key with the partner API before any MCP work is done for
+ * it, and caches the answer per key fingerprint (never the key itself).
+ *
+ *   2xx           → accepted, cached for `okTtlMs` (default 5 min)
+ *   401           → 401 invalid_api_key, cached for `badTtlMs` (default 60 s)
+ *   402 / 403     → same status and the API's error code, cached for `badTtlMs`
+ *   429           → 429 rate_limit_exceeded, not cached
+ *   other / error → 503 auth_unavailable, not cached (fails closed)
+ *
+ * A per-instance bucket bounds how many upstream checks unknown keys can
+ * trigger, so a stream of made-up keys cannot turn this server into a
+ * request amplifier against the API.
+ */
+export class KeyValidator {
+  private readonly cache = new Map<string, CachedVerdict>();
+  private readonly inflight = new Map<string, Promise<KeyVerdict>>();
+  private readonly upstreamBudget: TokenBucket;
+
+  constructor(
+    private readonly apiUrl: string,
+    private readonly fetchImpl: FetchLike = (u, i) => fetch(u, i),
+    private readonly now: () => number = () => Date.now(),
+    private readonly okTtlMs = 5 * 60_000,
+    private readonly badTtlMs = 60_000,
+    upstreamChecksPerMinute = 300,
+  ) {
+    this.upstreamBudget = new TokenBucket(upstreamChecksPerMinute, upstreamChecksPerMinute / 60_000, now);
+  }
+
+  async check(key: string): Promise<KeyVerdict> {
+    const fp = keyFingerprint(key);
+    const t = this.now();
+    const hit = this.cache.get(fp);
+    if (hit && hit.expiresAt > t) return hit.verdict;
+    if (hit) this.cache.delete(fp);
+
+    const pending = this.inflight.get(fp);
+    if (pending) return pending;
+
+    if (!this.upstreamBudget.take("upstream")) {
+      return {
+        ok: false,
+        status: 503,
+        error: "auth_unavailable",
+        message: "Too many new API keys are being checked right now. Retry shortly.",
+        retryAfter: "10",
+      };
+    }
+
+    const p = this.lookup(key)
+      .then((verdict) => {
+        const ttl = verdict.ok ? this.okTtlMs : cacheable(verdict) ? this.badTtlMs : 0;
+        if (ttl > 0) {
+          this.cache.set(fp, { verdict, expiresAt: this.now() + ttl });
+          if (this.cache.size > 10_000) this.evict();
+        }
+        return verdict;
+      })
+      .finally(() => this.inflight.delete(fp));
+    this.inflight.set(fp, p);
+    return p;
+  }
+
+  private async lookup(key: string): Promise<KeyVerdict> {
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.apiUrl}/api/v1/helix/status`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${key}`, Accept: "application/json" },
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch {
+      return { ok: false, status: 503, error: "auth_unavailable", message: "Could not verify the API key with the Hormonaly API. Retry shortly." };
+    }
+    if (res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      return { ok: true };
+    }
+    let code: string | undefined;
+    try {
+      const body = (await res.json()) as { error?: unknown };
+      if (typeof body?.error === "string" && /^[a-z0-9_]{1,64}$/.test(body.error)) code = body.error;
+    } catch {
+      /* non-JSON error body */
+    }
+    switch (res.status) {
+      case 401:
+        return { ok: false, status: 401, error: "invalid_api_key", message: "This API key is invalid or has been revoked." };
+      case 402:
+      case 403:
+        return { ok: false, status: res.status, error: code ?? "api_key_not_permitted", message: "The Hormonaly API did not accept this API key for use." };
+      case 429:
+        return { ok: false, status: 429, error: "rate_limit_exceeded", message: "The Hormonaly API rate limit for this key was reached. Retry after 60 seconds.", retryAfter: "60" };
+      default:
+        return { ok: false, status: 503, error: "auth_unavailable", message: "Could not verify the API key with the Hormonaly API. Retry shortly." };
+    }
+  }
+
+  private evict(): void {
+    const t = this.now();
+    for (const [fp, v] of this.cache) if (v.expiresAt <= t) this.cache.delete(fp);
+    // Still too big (all fresh): drop the oldest entries.
+    while (this.cache.size > 10_000) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest === undefined) break;
+      this.cache.delete(oldest);
+    }
+  }
+}
+
+function cacheable(v: KeyVerdict): boolean {
+  return !v.ok && (v.status === 401 || v.status === 402 || v.status === 403);
 }
