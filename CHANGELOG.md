@@ -7,6 +7,7 @@ Changes to documented Helix API behaviour. The [OpenAPI spec](https://api.hormon
 API version `2.0.0` (unchanged). No breaking changes: no field was removed or changed type.
 
 ### MCP server 1.2.1
+- **Hosted endpoint**: `https://mcp.hormonaly.ai/mcp` is live. Send your partner key as `x-api-key` (or `Authorization: Bearer`) on every request; requests without a valid key get `401`.
 - **HTTP/SSE transports** check every well-formed key with the partner API (`GET /api/v1/helix/status`) before serving it. A key the API does not accept gets `401 invalid_api_key` (or the API's `402`/`403`); before, any string shaped like `hk_test_…` reached `tools/list` and the public-data tools. stdio is unchanged.
 - **`evidence_grade`** returns the stored fields: `strength`, `journal`, `year`, `pmid` (taken from the PubMed link when the column is empty), `url`, `study_design`, `sample_size`, `findings`. Before, `grade`, `study_type` and `summary` were always `null`.
 - **`compound_search`** returns `{ total, returned, compounds }` with a `limit` (default 20, max 100) instead of every match.
