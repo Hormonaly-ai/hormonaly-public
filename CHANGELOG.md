@@ -6,6 +6,15 @@ Changes to documented Helix API behaviour. The [OpenAPI spec](https://api.hormon
 
 API version `2.0.0` (unchanged). No breaking changes: no field was removed or changed type.
 
+### 13 December 2026
+- **Dose reference order**: reference book first (*The Peptide Pocket Guide*, 2nd ed., with entry and page), then Hormonaly protocols, then published human studies; at most 14 lines per compound, with a visible count of any left out.
+- **Khavinson bioregulators**: preparations are matched by their exact name, and a question about the doses used in their studies gets the Dose reference for that preparation only.
+- **Citation numbering**: markers, References and citation ids run 1..n with no gap on JSON, SSE and jobs; a sentence or row whose only citation could not be returned is removed.
+- **Dose holds**: a dose held for breastfeeding names breastfeeding, not pregnancy; active cancer or a cancer history with a growth-hormone secretagogue or GHRH analogue holds doses.
+- **Contraindications**: a contraindication the patient's history meets is named for that patient; a medication in `patient_context` is read as current therapy.
+- **Languages**: a Spanish question with no `language` field is answered in Spanish throughout.
+- **MCP versions**: the hosted server at `https://mcp.hormonaly.ai/mcp` and its MCP Registry listing move to 1.2.1, the same version as the open-source server here.
+
 ### MCP server 1.2.1
 - **Hosted endpoint**: `https://mcp.hormonaly.ai/mcp` is live. Send your partner key as `x-api-key` (or `Authorization: Bearer`) on every request; requests without a valid key get `401`.
 - **HTTP/SSE transports** check every well-formed key with the partner API (`GET /api/v1/helix/status`) before serving it. A key the API does not accept gets `401 invalid_api_key` (or the API's `402`/`403`); before, any string shaped like `hk_test_…` reached `tools/list` and the public-data tools. stdio is unchanged.
