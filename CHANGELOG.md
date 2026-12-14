@@ -13,6 +13,7 @@ API version `2.0.0` (unchanged). No breaking changes: no field was removed or ch
 - **Dose holds**: a dose held for breastfeeding names breastfeeding, not pregnancy; active cancer or a cancer history with a growth-hormone secretagogue or GHRH analogue holds doses.
 - **Contraindications**: a contraindication the patient's history meets is named for that patient; a medication in `patient_context` is read as current therapy.
 - **Languages**: a Spanish question with no `language` field is answered in Spanish throughout.
+- **MCP versions**: the hosted server at `https://mcp.hormonaly.ai/mcp` and its MCP Registry listing move to 1.2.1, the same version as the open-source server here.
 
 ### MCP server 1.2.1
 - **Hosted endpoint**: `https://mcp.hormonaly.ai/mcp` is live. Send your partner key as `x-api-key` (or `Authorization: Bearer`) on every request; requests without a valid key get `401`.
