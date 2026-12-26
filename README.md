@@ -76,7 +76,7 @@ Authorization: Bearer hk_live_...
 - Keys are issued in the Partner Portal (API & Usage → API Keys). `hk_live_` keys are production; `hk_test_` keys are sandbox: they return `X-Helix-Key-Mode: test` and `X-Helix-Sandbox: true`, draw on a separate monthly allowance and are not billed.
 - The full key is shown **once**, when it is generated. Store it in your secrets manager; a lost key cannot be recovered — revoke it and generate a new one. Creating a key does not revoke existing keys; a revoked key gets `401 invalid_api_key` on its next request.
 - The Partner Portal itself uses a separate email + password session; that session does not authenticate API calls.
-- Request bodies are JSON (`Content-Type: application/json`, otherwise `415`), up to 5 MB (otherwise `413`).
+- Request bodies are JSON (`Content-Type: application/json`, otherwise `415`), up to 1 MB (1,048,576 bytes). A larger body gets `413 payload_too_large`; when `Content-Length` is over the limit the request is refused before the body is read. Either way it is refused before authentication and is not billed.
 
 ## Endpoints
 
@@ -99,14 +99,14 @@ Paths are relative to the base URL in the first column of the table above. “Pu
 | `GET /helix/provenance/{traceId}` | Provenance record of one of your answers | |
 | `GET /helix/policy`, `PUT`/`DELETE /helix/policy/draft`, `POST /helix/policy/publish`, `POST /helix/policy/evaluate` | Your organization's answer policy | [Details](#organization-policy-provenance-and-protocol-versions) |
 | `GET`/`PUT /helix/webhooks/events` | Opt-in webhook events | |
-| `GET /helix/usage` | Usage analytics (requests, tokens, latency, status codes) | `from`/`to` (ISO-8601, default last 30 days, max 90), `mode=live\|test\|all` |
+| `GET /helix/usage` | Usage analytics (requests, tokens, latency, status codes) | `from`/`to` (ISO-8601, default last 30 days, max 90), `mode=live\|test\|all`; latencies in whole milliseconds, daily buckets are UTC calendar days |
 | `GET /helix/openapi.json` | The spec (keyed copy) | |
 | `POST /scribe/generate`, `GET /scribe/health` | Clinical note generation | [Details](#scribe-clinical-notes); health is public |
 | `GET /evidence`, `GET /evidence/{id}`, `GET /evidence/health` | Curated evidence library (paged with `limit` 1–500 / `offset`) | Must be on your endpoint allowlist; health is public |
 | `GET /api/v2/protocols`, `GET /api/v2/categories` | Protocol catalog and categories in the standard envelope | Public |
 | `POST /api/v2/tools/interaction-checker` | Medication ↔ protocol interaction check | |
 
-Responses use the envelope `{ "success": true, "data": …, "meta": … }` and, on error, `{ "success": false, "error": "<code>", "message": "…" }`. Authentication, budget and rate-limit rejections carry `error` and `message` without `success`. `GET /evidence` and `GET /evidence/{id}` return a bare array / object unless paged.
+Responses use the envelope `{ "success": true, "data": …, "meta": … }`. Every error on `/api/v1` and the `/api/v2` partner endpoints, including authentication, budget and rate-limit rejections, has one shape: `{ "success": false, "error": "<code>", "message": "…", "trace_id": "…" }` (see [Errors](#errors)). On success, `GET /evidence` and `GET /evidence/{id}` return a bare array / object unless paged, as do the liveness routes and the spec documents.
 
 ## Clinical questions: `POST /helix/query`
 
@@ -135,7 +135,7 @@ Request fields (see the spec for every limit):
 | `history`, `conversation_id` | Follow-up turns ([details](#follow-ups-and-conversation-threads)) |
 | `partner_formulary` (≤ 500 entries, each ≤ 200 characters), `on_formulary_only` | Prefer, or restrict to, your formulary |
 | `stream` | `true` for SSE (same as `Accept: text/event-stream`) |
-| `bypass_cache` | Force a fresh generation and a fresh evidence search |
+| `bypass_cache` | Force a fresh generation: the answer cache and the retrieval cache are skipped and retrieval runs again. Retrieval reads Hormonaly's internal literature store; `evidence.source` says where the literature came from |
 
 Buffered response (abridged):
 
@@ -151,6 +151,7 @@ Buffered response (abridged):
       { "id": 1, "pmid": "...", "title": "...", "year": 2021, "journal": "...", "citation_type": "pmid", "evidence_level": "rct", "verification": "verified" }
     ],
     "claims": [ { "text": "...", "citation_numbers": [1], "pmids": ["..."] } ],
+    "evidence": { "strength": "moderate", "live_literature_search": false, "live_literature_searched_at": null, "source": "internal_store", "newest_source_year": 2025 },
     "related_protocols": [ { "id": "...", "title": "...", "grade": "B" } ],
     "withheld_sections": [],
     "generation": { "pipeline": "agent", "requested": "auto", "output_mode": "default", "retrieval_cache_hit": false, "agent_fallback": false }
@@ -159,7 +160,9 @@ Buffered response (abridged):
 }
 ```
 
-- **Grade and confidence.** `grade` is the A–D evidence grade (GRADE framework; evidence limited to animal or laboratory studies is graded D), or `null` when no retrieved source could be confirmed as addressing the question. `grade_context.note` appears when the grade and the answer's own evidence differ in strength — show it next to the grade. `confidence.score` is an integer 0–100; `level` is `high`, `medium-high`, `medium`, `low-medium` or `low`.
+- **Grade and confidence.** `grade` is the A–D evidence grade (GRADE framework; evidence limited to animal or laboratory studies is graded D), or `null` when no retrieved source could be confirmed as addressing the question. It is taken from the best cited source: the Hormonaly protocol that covers the question, then that protocol's off-label grade, then the grade *The Peptide Pocket Guide*, 2nd ed. (Oct 2026) gives the one compound asked about when the answer cites the book; otherwise the answer is not graded. Any grade letter in the answer text is the same as `grade`, and `evidence_grade` carries the same grade with its `basis` (`pocket_guide` adds `source`, the book entry and page). `grade_context.note` appears when the grade and the answer's own evidence differ in strength — show it next to the grade. `confidence.score` is an integer 0–100; `level` is `high`, `medium-high`, `medium`, `low-medium` or `low`.
+- **Labelled-use grades.** Where a compound's protocol grade covers only the indication on its product label, that grade is given only for the labelled use. A question about another use gets the protocol's off-label grade, with `evidence_grade.off_label: true` (for example tesamorelin: A for HIV-associated lipodystrophy, C for adults without HIV); a performance use gets no letter. Khavinson bioregulator preparations are graded C.
+- **Evidence source.** `evidence.source` is `internal_store` when the literature behind the answer came from Hormonaly's internal, continuously updated literature store and curated corpus, and `live_external` when a live external literature search ran for this answer. `evidence.live_literature_search` is `true` only when such a live search actually ran; `evidence.live_literature_searched_at` is when it ran, or `null` for a store read.
 - **Citations.** Every `[N]` marker names the citation whose `id` is N; a source is listed once and named once per run of markers (`[1], [1], [2]` becomes `[1], [2]`). Markers, the References list and citation ids are numbered 1..n with no gap (JSON, SSE and jobs), and every marker points at a returned citation: a sentence or table row whose only citation could not be returned is removed rather than shown uncited. Each citation carries `citation_type` (`pmid`, `book` or `narrative`), `evidence_level` and a final `verification`: `verified`, `mismatched`, `unverified`, `invalid` or `retracted`. `claims` maps each cited sentence to its marker numbers and PMIDs; `evidence` gives the answer's evidence strength and `citation_check` reports how many cited sentences were checked against their source.
 - **Sections.** `bottom_line` is the opening paragraph as plain text. `withheld_sections` lists any heading shown with the “Not shown in this answer” note, in order — read it instead of parsing the text.
 - **Generation.** `generation.pipeline` is `agent`, `classic` or `orchestrated`; the response shape is the same whichever pipeline answered. Send `pipeline: "classic"` to force the classic pipeline.
@@ -237,7 +240,7 @@ event: done             grade, confidence, citations, evidence, citation_check, 
 Doses are part of the `answer` text; there is no separate dose field.
 
 - **Sourced doses only.** A dose question about a named compound is answered with published doses — product label, guideline, Hormonaly protocol, published human studies (with PMIDs) or a reference book — each with its source, regulatory status, evidence level and limitations. Doses are quoted as their source gives them. When no source gives a human dose for a compound, the answer says so instead of giving one. Dose figures the writer produces without a source are not shown.
-- **Dose reference.** Doses taken from a Hormonaly protocol, a published human study or a Hormonaly reference book are listed under a `**Dose reference**` heading, one line per source for each compound asked about, with a statement that the doses are shown for information and are not a dosing recommendation. Doses are quoted as each source states them: not converted, combined or averaged, and where sources differ each is shown with its own source. Doses from animal studies are never shown as human doses; reference-book passages are used only in the answer's language; lines that do not fit the patient's sex or the indication asked about are left out; and when a compound has more source lines than the block shows (at most 14 per compound), the remainder is counted in a visible line rather than dropped. Lines come in this order: reference book first — *The Peptide Pocket Guide*, 2nd ed. (Oct 2026), cited with its entry and page (for example “The Peptide Pocket Guide, 2nd ed. (Oct 2026), BPC-157, p. 105”) — then Hormonaly protocols, then published human studies with their PMID or DOI. Each line reads `**<source type>** (<source>): <dose>. *Status:* … *Evidence:* … *Limitations:* …`. Khavinson bioregulator preparations are matched by their exact name (a look-alike name is never read as another preparation), and a question about the doses used in their studies gets the block for that preparation only. When no protocol, reference book or published human study gives a human dose, the block says “No established human dose for … in Helix's sources” instead.
+- **Dose reference.** Doses taken from a Hormonaly protocol, a published human study or a Hormonaly reference book are listed under a `**Dose reference**` heading, one line per source for each compound asked about, with a statement that the doses are shown for information and are not a dosing recommendation. Doses are quoted as each source states them: not converted, combined or averaged, and where sources differ each is shown with its own source. Doses from animal studies are never shown as human doses; reference-book passages are used only in the answer's language; lines that do not fit the patient's sex or the indication asked about are left out; and when a compound has more source lines than the block shows (at most 14 per compound), the remainder is counted in a visible line rather than dropped. Lines come in this order: reference book first — *The Peptide Pocket Guide*, 2nd ed. (Oct 2026), cited with its entry and page (for example “The Peptide Pocket Guide, 2nd ed. (Oct 2026), BPC-157, p. 105”) — then Hormonaly protocols, then published human studies with their PMID or DOI. Each line reads `**<source type>** (<source>): <dose>. *Status:* … *Evidence:* … *Limitations:* …`. Khavinson bioregulator preparations are matched by their exact name (a look-alike name is never read as another preparation), and a question about the doses used in their studies gets the block for that preparation only; where the book states “No documented human dose” for a preparation, that statement is shown and no other figure is given as a dose. A question about the doses used in studies of a research peptide whose *Peptide Pocket Guide* entry lists a human dose (for example BPC-157, ipamorelin, CJC-1295, TB-500 or kisspeptin, read as the book's Kisspeptin-10 entry) also gets the block, for the compounds asked about only. When no protocol, reference book or published human study gives a human dose, the block says “No established human dose for … in Helix's sources” instead.
 - **Contraindications and current medication.** When the patient's history meets a contraindication that a cited source states, the Contraindications section names it for this patient with the source's words. A medication listed in `patient_context` is read as current therapy (for example testosterone with a raised hematocrit gets continue / monitor / hold guidance, not “should not be started”).
 - **Guideline doses.** A regimen cited to a guideline is kept only when the guideline text Helix retrieved states it; otherwise it is replaced with “*(Dose not shown: the cited guideline does not state this regimen.)*”.
 - **Tables.** When one row of a dosing table is withheld and others remain, the row stays in place and its dose cells read “Not shown: no cited source states this dose”, with no figure, frequency or cycle of the withheld regimen left behind. A reconstitution, preparation, dilution or mixing row whose volume no cited source gives reads “No cited source gives a reconstitution volume; prepare as the product's labelling and the dispensing pharmacy direct”, keeping its figure-free instructions; a cited volume is left as written, and a product that needs no reconstitution gets no note.
@@ -261,6 +264,7 @@ Output augments, and never replaces, the judgment of a licensed healthcare profe
 ## Follow-ups and conversation threads
 
 - **Stored threads:** send your own `conversation_id` (1–128 characters: letters, digits, `_ - . :`, starting with a letter or digit) on `/helix/query` or in a `/helix/jobs` query payload. Each answered turn is stored encrypted, readable only by your organization and API key, for 24 hours after the last turn, up to 20 turns. Follow-ups are answered — and safety-screened — in that context. Refused or failed turns are not stored. The id is echoed in `data.conversation_id`, the SSE `done` event and `X-Helix-Conversation-Id`; `X-Helix-Conversation-Stored: false` means the turn was not kept (send `history` instead). A malformed id returns `400 invalid_conversation_id`.
+- **Follow-ups that add a compound.** In a dosing thread (one opened by a dose question, including a question about the doses used in studies), a follow-up that adds a compound (“What if he's also on CJC-1295?”) shows the cited Dose reference for both compounds. Dose holds apply to the follow-up as to any question.
 - **Stateless:** send earlier turns yourself in `history` (oldest first, roles `user` / `assistant`, at most 20 turns, 8,000 characters each, 32,000 in total). `history` takes precedence over a stored thread.
 
 ## Async jobs
@@ -280,9 +284,9 @@ Content-Type: application/json
 
 ## Dossiers, comparisons and protocols
 
-- **`POST /helix/dossier`** `{ "compound": "semaglutide", "language": "en" }` starts an evidence dossier (Advanced / Enterprise) and returns a `job_id`. Poll `GET /helix/dossier/{jobId}` until `status` is `completed` or `failed` (`processing` before that); the result carries `title`, `executive_summary`, `citations`, `grade`, `recommendation`, `confidence` (0–100) and `pdf_url`. Reading a dossier is not tier-gated. Dossiers do not emit webhooks.
+- **`POST /helix/dossier`** `{ "compound": "semaglutide", "language": "en" }` starts an evidence dossier (Advanced / Enterprise) and returns a `job_id`. Poll `GET /helix/dossier/{jobId}` until `status` is `completed` or `failed` (`processing` before that); the result carries `title`, `executive_summary`, `citations`, `grade`, `recommendation`, `confidence` (0–100) and `pdf_url`. Reading a dossier is not tier-gated. `GET /helix/dossier/{dossierId}/pdf` also accepts the `dossier_…` job id (your own jobs only): `409 dossier_not_ready` while it is processing, `409 dossier_generation_failed` if it failed. Dossiers do not emit webhooks.
 - **`POST /helix/compare`** `{ "compounds": ["testosterone cypionate", "testosterone enanthate"], "indication": "Hypogonadism" }` compares 2–3 compounds (Advanced / Enterprise). `indication` defaults to “General comparison”.
-- **`GET /helix/protocols/{compound}`** returns the compound's protocols with evidence grades, regulatory status and summaries; unknown compounds return 404. Use `GET /helix/protocols/resolve?name=` to get a canonical id first.
+- **`GET /helix/protocols/{compound}`** returns the compound's protocols with evidence grades, regulatory status and summaries; unknown compounds return 404. `?language=` is `en` (default), `ar`, `fr`, `es`, `de`, `it` or `pt`; any other value is `400 invalid_language`. Use `GET /helix/protocols/resolve?name=` to get a canonical id first.
 
 ## Scribe: clinical notes
 
@@ -322,9 +326,9 @@ Response headers:
 |---|---|
 | `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` | Per-minute limit, remaining, reset (Unix seconds) |
 | `Retry-After` | On `429 rate_limit_exceeded` (and Scribe's `409 idempotency_key_in_flight`) |
-| `X-Token-Budget-Limit`, `X-Token-Budget-Used`, `X-Token-Budget-Remaining` | Month-to-date tokens against your cap (sandbox keys: against the sandbox allowance). Plans without a cap get `X-Token-Budget-Used` only |
+| `X-Token-Budget-Limit`, `X-Token-Budget-Used`, `X-Token-Budget-Remaining` | Month-to-date tokens against your cap (sandbox keys: against the sandbox allowance). `Limit` and `Remaining` are sent together, only when a cap applies; plans without a cap get `X-Token-Budget-Used` alone |
 | `X-Helix-Key-Mode`, `X-Helix-Sandbox` | `live` / `test`; `true` on sandbox keys |
-| `X-Request-Id`, `x-trace-id` | The request's id — quote it to support; use it for provenance |
+| `X-Request-Id`, `x-trace-id` | The request's id, on `/api/v1` and `/api/v2` — quote it to support; use it for provenance. On an error it equals the body's `trace_id` |
 | `X-Helix-Cache` | `HIT` or `MISS` |
 | `X-Helix-Response-Time` | Server-side time |
 | `X-Helix-Conversation-Id`, `X-Helix-Conversation-Stored` | Threads |
@@ -336,33 +340,56 @@ Response headers:
 
 ## Errors
 
+Every error from `/api/v1` and the `/api/v2` partner endpoints has the same body:
+
+```json
+{
+  "success": false,
+  "error": "invalid_question",
+  "message": "question is required and must be a string",
+  "trace_id": "3f9c2a7e-1b4d-4c8e-9f21-6a0d5e7b8c13"
+}
+```
+
+- `error` is a short machine code. Branch on it (after the HTTP status), not on `message`.
+- `message` is the human-readable explanation; a few errors also carry `detail`, a second sentence.
+- `trace_id` is the same id as the `X-Request-Id` header. Quote it to support.
+- Where an error has no more specific code, `error` is the code for its status: `invalid_request` (400), `unauthorized` (401), `payment_required` (402), `forbidden` (403), `not_found` (404), `conflict` (409), `payload_too_large` (413), `unsupported_media_type` (415), `validation_error` (422), `rate_limited` (429) or `internal_error` (5xx). Partner API 5xx errors are always JSON in this shape.
+- Some errors add fields, for example `retryAfter` on `429`, `budget` and `used` on `429 monthly_budget_exceeded`, `job_id` and `poll_url` on `409 dossier_not_ready`.
+
+> **Breaking change (from the release dated in [CHANGELOG.md](CHANGELOG.md)).** Some validation errors used to put the human-readable sentence in `error` (for example `"error": "question is required and must be a string"`), and some authentication, budget and rate-limit rejections had no `success` field. The sentence is now in `message` and `error` is always a short code. If you display or match on `error` text, read `message` instead.
+
 | Status | `error` | Meaning | What to do |
 |---|---|---|---|
-| 400 | `validation_error`, `invalid_json`, `invalid_pagination` | Malformed or invalid request | Fix it; don't retry as-is |
+| 400 | `invalid_request`, `validation_error`, `invalid_json`, `invalid_pagination` | Malformed or invalid request | Fix it; don't retry as-is |
+| 400 | `invalid_question` | `question` is missing, not a string or has no letters or numbers | Send a question |
+| 400 | `invalid_language` | Unsupported `language` (also `GET /helix/protocols/{compound}?language=`; the body lists `supported_languages`) | Use a documented value |
 | 400 | `low_information_query` | The question has no readable words (not billed) | Send a real question |
 | 400 | `invalid_verbosity`, `invalid_output_mode`, `invalid_pipeline` | Unknown `verbosity`, `outputMode` or `pipeline` (not billed) | Use a documented value |
 | 400 | `invalid_conversation_id` | `conversation_id` does not match the allowed pattern | Fix the id |
 | 400 | `invalid_type`, `invalid_payload` | `/helix/jobs` body is not `{ type, payload }` | Fix the body |
 | 400 | `invalid_idempotency_key` | Key not 1–255 allowed characters | Send a valid key |
 | 400 | `prompt_injection` | Instruction-like text in a free-text field | Remove it |
-| 401 | `authentication_required` / `invalid_api_key` | Missing, unknown or revoked key | Send a valid `Authorization: Bearer` key |
+| 401 | `authentication_required` / `invalid_api_key` / `unauthorized` | Missing, unknown or revoked key | Send a valid `Authorization: Bearer` key |
 | 402 | `subscription_unpaid` | Billing needs attention | Update billing |
 | 403 | `tier_insufficient` | Dossier / compare on Starter | Upgrade |
 | 403 | `endpoint_not_allowed` | Path not on your key's allowlist (`/helix/status`, `/helix/jobs`, `/helix/usage`, `/helix/provenance`, `/helix/webhooks/events` and `/helix/openapi.json` are always allowed; a job is checked against the endpoint it stands in for) | Contact us |
 | 403 | `partner_not_active` / `subscription_canceled` | Account pending, suspended or canceled | Contact us |
-| 404 | `not_found` / `job_not_found` | Unknown compound, protocol or job (or an expired job) | Check the identifier |
+| 403 | `forbidden` | Not allowed for this key | Contact us |
+| 404 | `not_found` / `job_not_found` / `dossier_not_found` / `protocol_not_found` | Unknown route, compound, job, dossier or protocol (or an expired job) | Check the identifier |
 | 409 | `idempotency_key_in_flight` | Scribe: same key still running | Retry after `Retry-After` |
 | 409 | `job_not_cancellable` | Job already `done`, `failed` or `cancelled` | Read `data.status` |
-| 413 | `payload_too_large` | Body over 5 MB | Send less |
+| 409 | `dossier_not_ready` / `dossier_generation_failed` | PDF requested with a `dossier_…` job id while the job is processing, or after it failed | Poll `poll_url` and retry; resubmit a failed dossier |
+| 413 | `payload_too_large` | Body over 1 MB (1,048,576 bytes) | Send less |
 | 415 | `unsupported_media_type` | Not `application/json` | Set the content type |
 | 422 | `idempotency_key_reuse_mismatch` | Key reused with a different body | Use a fresh key |
-| 429 | `rate_limit_exceeded` / `monthly_budget_exceeded` / `sandbox_budget_exceeded` | Rate or token limit | Honour `Retry-After`; see above |
-| 500 | `internal_error` | Unexpected error | Retry with exponential backoff (max 3) |
+| 429 | `rate_limit_exceeded` / `monthly_budget_exceeded` / `sandbox_budget_exceeded` / `rate_limited` | Rate or token limit | Honour `Retry-After`; see above |
+| 500 | `internal_error` | Unexpected error (any partner 5xx without a more specific code) | Retry with exponential backoff (max 3); quote `trace_id` if it persists |
 | 502 | `empty_response` | No answer generated | Retry or rephrase |
 | 503 | `service_unavailable` / `policy_unavailable` | Temporarily unavailable | Retry with backoff |
 | 504 | `gateway_timeout` | The buffered answer did not finish in time (`retry_with` suggests `detail_level: "summary"`) | Retry, stream, use `detail_level=summary` or a job |
 
-Some validation errors (for example an unsupported `language` or `detail_level`) carry the explanation in `error` itself rather than a code; treat any 400 as “fix the request”. The spec lists the codes each endpoint can return.
+Treat any 400 as “fix the request”. The spec lists the codes each endpoint can return.
 
 ## Webhooks
 

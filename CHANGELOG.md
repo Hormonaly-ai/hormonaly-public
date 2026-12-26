@@ -2,6 +2,28 @@
 
 Changes to documented Helix API behaviour. The [OpenAPI spec](https://api.hormonaly.ai/openapi.json) is the source of truth; additive fields and events can appear at any time.
 
+## Unreleased
+
+Date to be set when this release is live.
+
+### Breaking change: one error shape
+- **Errors**: every error on `/api/v1` and the `/api/v2` partner endpoints is `{ "success": false, "error": "<code>", "message": "…", "trace_id": "…" }`, including authentication, budget and rate-limit rejections (which had no `success` field). `trace_id` is the same id as `X-Request-Id`.
+- **Human text moved from `error` to `message`**: validation errors that put a sentence in `error` now put a short code there (for example `invalid_question`) and the sentence in `message`. If you display or match on `error` text, read `message` instead.
+- **Codes**: an error with no more specific code uses the code for its status (`invalid_request`, `unauthorized`, `payment_required`, `forbidden`, `not_found`, `conflict`, `payload_too_large`, `unsupported_media_type`, `validation_error`, `rate_limited`, `internal_error`). Job, dossier and protocol 404s are `job_not_found`, `dossier_not_found` and `protocol_not_found`; an unknown API route is `not_found`. Partner API 5xx errors are always JSON with `error: "internal_error"` unless a more specific code applies.
+
+### Changed
+- **Request size**: partner API request bodies are limited to 1 MB (1,048,576 bytes; was 5 MB). A larger body gets `413 payload_too_large`, refused from `Content-Length` before the body is read when the header is over the limit.
+- **Evidence source**: `evidence.live_literature_search` is `true` only when a live external literature search actually ran for the answer, and `evidence.live_literature_searched_at` is `null` for answers from Hormonaly's internal literature store. New field `evidence.source`: `internal_store` or `live_external`.
+- **Dose reference for study-dose questions**: a question about the doses used in studies of a research peptide whose *Peptide Pocket Guide* entry lists a human dose gets the Dose reference for the compounds asked about. A follow-up in that thread that adds a compound shows the cited doses for both compounds. Dose holds are unchanged.
+- **Grades**: the grade letter in the answer text always matches the `grade` field. The grade comes from the best cited source (covering Hormonaly protocol, then its off-label grade, then the *Peptide Pocket Guide* grade for the one compound asked about, with `evidence_grade.basis: "pocket_guide"` and the entry and page in `source`). A protocol grade that covers only a compound's labelled indication is given only for that use; another use gets the off-label grade with `evidence_grade.off_label: true` (tesamorelin: A for HIV-associated lipodystrophy, C for adults without HIV). Khavinson bioregulator preparations are graded C, and where the *Peptide Pocket Guide* states “No documented human dose” that statement is shown instead of a figure.
+- **Token budget headers**: `X-Token-Budget-Limit` and `X-Token-Budget-Remaining` are sent together, only when a cap applies; with no cap, `X-Token-Budget-Used` is sent alone.
+- **`X-Request-Id`** is sent on `/api/v2` responses too.
+- **`GET /helix/protocols/{compound}`**: `?language=` must be `en` (default), `ar`, `fr`, `es`, `de`, `it` or `pt`; anything else is `400 invalid_language`.
+- **`GET /helix/dossier/{dossierId}/pdf`** also accepts the `dossier_…` job id: `409 dossier_not_ready` while it is processing, `409 dossier_generation_failed` if it failed.
+- **`GET /helix/usage`**: latency values are whole milliseconds; daily buckets are UTC calendar days.
+- **`X-Helix-Pipeline-Steps`** is no longer sent by default; quote `X-Request-Id` to support for timings.
+- **Edge**: plain-http requests are redirected to https (301 for GET/HEAD, 308 otherwise); paths with a segment starting with a dot (other than `/.well-known`) return 404.
+
 ## December 2026
 
 API version `2.0.0` (unchanged). No breaking changes: no field was removed or changed type.
