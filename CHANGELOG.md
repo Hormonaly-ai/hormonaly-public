@@ -2,9 +2,7 @@
 
 Changes to documented Helix API behaviour. The [OpenAPI spec](https://api.hormonaly.ai/openapi.json) is the source of truth; additive fields and events can appear at any time.
 
-## Unreleased
-
-Date to be set when this release is live.
+## December 29, 2026
 
 ### Breaking change: one error shape
 - **Errors**: every error on `/api/v1` and the `/api/v2` partner endpoints is `{ "success": false, "error": "<code>", "message": "…", "trace_id": "…" }`, including authentication, budget and rate-limit rejections (which had no `success` field). `trace_id` is the same id as `X-Request-Id`.
